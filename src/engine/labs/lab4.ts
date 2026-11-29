@@ -210,6 +210,7 @@ Change record CHG-2214 gives the database password, **${DB_PASSWORD}**, and sets
     { label: 'Host firewalls with nftables', link: 'lesson/nftables/what' },
     { label: 'NAT and port forwarding', link: 'lesson/nat/what' },
   ],
+  topology: { hosts: ['ws01', 'ns1', 'dock01'], focus: ['dock01'] },
   setupNote: `This lab uses **dock01** (10.0.20.40, Debian 12, Docker Engine 26 with the images already pulled) on the server network. The developers' project is in **${INVENTORY_DIR}**; nothing is running yet.`,
   terminals: [
     { hostId: 'dock01', user: 'root', label: 'dock01 console (root)', banner: 'dock01 console (hypervisor), logged in as root. Debian 12, Docker Engine 26.1. The developers\' project: cat /srv/inventory/compose.yaml.' },

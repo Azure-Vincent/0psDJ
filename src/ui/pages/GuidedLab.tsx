@@ -9,7 +9,7 @@ import { type LabProgress, recordConcepts } from '../../learning/progress';
 import { DependencyPanel, EnvironmentPanel, FaultPanel, FeedbackCard, MODE_INFO, NotesCard, ReviewPanel, ToolsCard } from '../components/IntegratedLabPanels';
 import { LabTerminals } from '../components/LabTerminals';
 import { Markdown } from '../components/Markdown';
-import { Topology } from '../components/Topology';
+import { Topology, labTopology } from '../components/Topology';
 import { go, useProgress } from '../state';
 import { RoadmapBar } from '../components/RoadmapBar';
 
@@ -248,7 +248,7 @@ export function GuidedLabPage({ id }: { id: string }) {
           </div>
           <div className="card">
             <h3>Topology</h3>
-            <Topology />
+            <Topology view={labTopology(lab)} />
             {lab.setupNote && <div className="small muted"><Markdown text={lab.setupNote} /></div>}
           </div>
         </div>
@@ -372,7 +372,7 @@ export function GuidedLabPage({ id }: { id: string }) {
     right = rightSteps;
   } else if (stage === 'environment') {
     left = <EnvironmentPanel lab={lab} />;
-    right = <><div className="card"><h3>Topology</h3><Topology /></div><ToolsCard lab={lab} /></>;
+    right = <><div className="card"><h3>Topology</h3><Topology view={labTopology(lab)} /></div><ToolsCard lab={lab} /></>;
   } else if (stage === 'dependencies') {
     left = <DependencyPanel lab={lab} getWorld={getWorld} />;
     right = <ToolsCard lab={lab} />;

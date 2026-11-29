@@ -77,6 +77,7 @@ When the integration is done, finish the production checklist (CHG-3300):
     'Diagnose two unrelated failures that appear at the same time, without treating them as one.',
   ],
   prerequisites: [...LAB5.prerequisites, { label: 'Monitoring and alerting', link: 'lesson/monitoring/what' }],
+  topology: { hosts: ['ws01', 'ns1', 'rtr01', 'srv01', 'win01', 'fs01', 'log01', 'mon01'], added: LAB5.topology!.added },
   setupNote: LAB5.setupNote,
   terminals: [
     ...LAB5.terminals,

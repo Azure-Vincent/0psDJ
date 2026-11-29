@@ -303,6 +303,7 @@ Everything must still work after every machine restarts. Each step below tells y
     { label: 'File sharing (SMB)', link: 'lesson/smb/what' },
     { label: 'Web servers and reverse proxies', link: 'lesson/webproxy/what' },
   ],
+  topology: { hosts: ['ws01', 'ns1', 'srv01', 'win01', 'fs01', 'log01'], added: [{ id: 'app01', network: 'servers', lines: [APP01_IP, 'sw01 port swp14', 'new application server'] }] },
   setupNote: `This lab adds **app01** (${APP01_IP}) on sw01 port swp14 (VLAN 20, configured). It touches **ns1** (DNS), **fs01** (NFS and Samba), **srv01** (reverse proxy) and is tested from **ws01** and **win01**. The reverse proxy already publishes the inventory application at http://apps.corp.lab/inventory/.`,
   terminals: [
     { hostId: 'app01', user: 'root', label: 'app01 console (root)', banner: 'app01 console (hypervisor), logged in as root. Debian 12 from the standard template (CHG-2330). Try: ip -br addr, timedatectl, cat /etc/systemd/timesyncd.conf, id reports.' },

@@ -148,6 +148,7 @@ The change record sets these rules:
     { label: 'Docker and container troubleshooting', link: 'lesson/docker/what' },
     { label: 'Databases (PostgreSQL)', link: 'lesson/database/what' },
   ],
+  topology: { hosts: ['ws01', 'kube01', 'kube02'], focus: ['kube01', 'kube02'] },
   setupNote: `This lab uses the k3s cluster **kube01** and **kube02** on the server network (Debian 12, k3s ${'v1.30.6+k3s1'}, the images already in the nodes' containerd stores). The manifests are in **${DIR}** on kube01; nothing of the application runs yet.`,
   terminals: [
     { hostId: 'kube01', user: 'root', label: 'kube01 (root)', banner: `kube01: k3s server, logged in as root. The manifests: ls ${DIR}. Try: kubectl get nodes, kubectl get pods -A.` },

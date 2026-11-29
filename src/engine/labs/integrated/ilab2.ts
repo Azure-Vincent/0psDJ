@@ -179,6 +179,7 @@ export const ILAB2: GuidedLab = {
     { label: 'Host firewalls (nftables)', link: 'lesson/nftables/what' },
     { label: 'TCP, UDP and DNS', link: 'lesson/transport/what' },
   ],
+  topology: { hosts: ['ws01', 'ns1', 'dev01'], added: [{ id: 'web03', network: 'servers', lines: [WEB03_IP, 'sw01 port swp23', 'new intranet server'] }] },
   setupNote: `This lab adds **web03** (${WEB03_IP}) on sw01 port swp23 (VLAN 20). It is running, but has no DNS name yet.`,
   terminals: [
     { hostId: 'web03', user: 'root', label: 'web03 console (root)', banner: 'web03 console (root). nginx serves Debian\'s default page; the site is in /srv/intranet. Try: systemctl status nginx, nginx -t, ls -ld /srv/intranet, ss -tlnp, nft list ruleset.' },

@@ -296,6 +296,7 @@ Everything must keep working after every machine restarts.`,
     { label: 'Linux service administration', link: 'lesson/systemd/what' },
     { label: 'Backup services', link: 'lesson/backup/what' },
   ],
+  topology: { hosts: ['bak01'], added: [{ id: 'wiki01', network: 'servers', lines: [WIKI01_IP, 'sw01 port swp19', 'the server you back up'] }] },
   setupNote: `This lab adds **wiki01** (${WIKI01_IP}) on sw01 port swp19 (VLAN 20; wiki01.corp.lab is in DNS). **bak01** is the backup server of the lab (restic repositories of srv01, db01 and fs01 are already there).`,
   terminals: [
     { hostId: 'wiki01', user: 'root', label: 'wiki01 console (root)', banner: 'wiki01 console, logged in as root. The wiki data is in /srv/wiki. No backups yet. Try: ls -lR /srv/wiki, systemctl list-timers.' },

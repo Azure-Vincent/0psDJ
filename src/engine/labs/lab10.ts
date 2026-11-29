@@ -354,6 +354,7 @@ Test with \`radtest USER PASSWORD localhost 0 testing123\` on rad01 before you i
     { label: 'Active Directory domain', link: 'lesson/ad-kerberos/what' },
     { label: 'Directory services and RADIUS', link: 'lesson/identity/what' },
   ],
+  topology: { hosts: ['ws01', 'rtr01', 'dc01', 'rad01'], focus: ['rad01', 'rtr01'] },
   setupNote: `**rad01** (${RAD01_IP}, sw01 port swp22) runs FreeRADIUS with Debian's defaults (only the localhost client, the ldap module not enabled). **dc01** is the domain controller (LDAPS for dc01.ad.corp.lab). **rtr01** runs sshd; pam_radius_auth is installed but not used yet.`,
   terminals: [
     { hostId: 'rad01', user: 'root', label: 'rad01 console (root)', banner: 'rad01: FreeRADIUS in /etc/freeradius/3.0. Try: ls mods-available mods-enabled, freeradius -XC, radtest alice PASSWORD localhost 0 testing123, tail -f is not available: tail -n 20 /var/log/freeradius/radius.log.' },
