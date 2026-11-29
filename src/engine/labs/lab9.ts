@@ -265,6 +265,7 @@ Everything must keep working after every machine restarts.`,
     { label: 'Host firewalls', link: 'lesson/nftables/what' },
     { label: 'Monitoring and alerting', link: 'lesson/monitoring/what' },
   ],
+  topology: { hosts: ['mon01', 'mail01'], focus: ['mon01'], added: [{ id: 'web02', network: 'servers', lines: [WEB02_IP, 'sw01 port swp21', 'the server you monitor'] }] },
   setupNote: `This lab adds **web02** (${WEB02_IP}) on sw01 port swp21 (VLAN 20; web02.corp.lab and status.corp.lab are in DNS). **mon01** runs Prometheus and Alertmanager; the other servers are already monitored.`,
   terminals: [
     { hostId: 'web02', user: 'root', label: 'web02 console (root)', banner: 'web02 console, logged in as root. nginx serves the status page; node_exporter and snmpd are installed with Debian\'s defaults. Try: systemctl status prometheus-node-exporter, curl -s localhost:9100/metrics | head, cat /etc/snmp/snmpd.conf.' },

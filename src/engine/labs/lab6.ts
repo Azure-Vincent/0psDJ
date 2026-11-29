@@ -178,6 +178,7 @@ export const LAB6: GuidedLab = {
     { label: 'File sharing (NFS)', link: 'lesson/nfs/what' },
     { label: 'Web servers and reverse proxies', link: 'lesson/webproxy/what' },
   ],
+  topology: { hosts: ['ws01', 'ns1', 'rtr01', 'srv01', 'dock01', 'log01'] },
   setupNote: 'The whole corp.lab network after an unplanned restart of every machine. The inventory application (dock01) and the reverse proxy apps.corp.lab (srv01) are deployed. Start from the clients\' symptoms, then work down.',
   terminals: [
     { hostId: 'ws01', user: 'alice', label: 'ws01 (alice)', banner: 'ws01, the helpdesk\'s test machine. Symptoms: curl -sS http://apps.corp.lab/inventory/health, ls /mnt/projects, kinit, ping srv01.corp.lab.' },

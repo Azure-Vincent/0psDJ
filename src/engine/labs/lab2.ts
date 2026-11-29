@@ -180,6 +180,7 @@ The change is only finished when everything still works after every machine has 
     { label: 'Active Directory, DNS and Kerberos', link: 'lesson/ad-kerberos/what' },
     { label: 'TCP, UDP and DNS', link: 'lesson/transport/what' },
   ],
+  topology: { hosts: ['ws01', 'dc01', 'win01'], focus: ['dc01', 'win01'] },
   setupNote: `This lab uses **dc01** (${DC01_IP}, Windows Server 2022, no roles yet) and the member server **win01** (10.0.20.30), both on the server network.`,
   terminals: [
     { hostId: 'dc01', user: 'Administrator', label: 'dc01 console (PowerShell)', banner: `Windows PowerShell\nCopyright (C) Microsoft Corporation. All rights reserved.\n\ndc01 console (hypervisor), local Administrator (password ${DC01_ADMIN_PASSWORD}; after the promotion this is CORP\\Administrator). Fresh Windows Server 2022: Get-WindowsFeature, Get-NetIPConfiguration.` },

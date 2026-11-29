@@ -276,6 +276,7 @@ Everything must work again after every machine restarts. Each step explains what
     { label: 'Firewalls (nftables)', link: 'lesson/nftables/what' },
     { label: 'Databases (PostgreSQL)', link: 'lesson/database/what' },
   ],
+  topology: { hosts: ['ws01', 'srv01'], added: [{ id: 'db02', network: 'servers', lines: [DB02_IP, 'sw01 port swp17', 'PostgreSQL 15, package defaults'] }] },
   setupNote: `This lab adds **db02** (${DB02_IP}) on sw01 port swp17 (VLAN 20, configured; db02.corp.lab is in DNS). PostgreSQL 15 runs with the package defaults. The application side is **srv01**; **ws01** stands for the office network, which must not reach the database.`,
   terminals: [
     { hostId: 'db02', user: 'root', label: 'db02 console (root)', banner: 'db02 console (hypervisor), logged in as root. PostgreSQL 15 was just installed. Try: pg_lsclusters, ls /etc/postgresql/15/main, sudo -u postgres psql, ss -tlnp.' },

@@ -70,6 +70,18 @@ export interface LabTerminal {
   fromHost?: string;
 }
 
+/** Which part of the lab network a lab's topology diagram shows (the whole network stays one click away). */
+export type TopoNetwork = 'internet' | 'office' | 'servers' | 'dev' | 'dmz';
+
+export interface LabTopology {
+  /** Machines to draw. rtr01 (and fw01 for the DMZ) are added when the machines span several networks. */
+  hosts: string[];
+  /** Machines the lab builds or changes: drawn highlighted. */
+  focus?: string[];
+  /** Machines that exist only in this lab. */
+  added?: { id: string; network: TopoNetwork; lines: string[] }[];
+}
+
 export interface GuidedLab {
   id: string;
   title: string;
@@ -85,6 +97,8 @@ export interface GuidedLab {
   terminals: LabTerminal[];
   /** Shown next to the topology before the lab starts (markdown): the machines this lab adds or changes. */
   setupNote?: string;
+  /** The machines this lab involves. Without it, an integrated lab shows its `systems` and other labs the whole network. */
+  topology?: LabTopology;
   steps: LabStep[];
   build(): World;
   /** Present on integrated (multi-subject) labs. */

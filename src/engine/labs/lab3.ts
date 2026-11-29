@@ -199,6 +199,7 @@ You administer fw01 from the webConfigurator in ws01's browser (admin / ${FW01_A
     { hostId: 'ws01', user: 'alice', label: 'ws01 (alice)', banner: 'alice\'s workstation on the office network (10.0.10.0/24). portal.corp.lab resolves to 172.16.50.10 internally.' },
   ],
   build: buildLab3World,
+  topology: { hosts: ['ws01', 'fw01', 'dmz01', 'ext01'], focus: ['fw01'] },
   setupNote: `This lab uses **fw01** (pfSense: WAN vtnet0 203.0.113.10, LAN vtnet1 ${FW01_LAN_IP}, vtnet2 cabled to the DMZ but unassigned) and **dmz01** (${DMZ01_IP}) in the DMZ. rtr01 already routes 172.16.50.0/24 to fw01.`,
   steps: [
     {

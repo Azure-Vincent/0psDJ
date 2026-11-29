@@ -333,6 +333,7 @@ The change is only finished when everything still works after every machine has 
     { label: 'SSH', link: 'lesson/ssh/what' },
     { label: 'Firewalls (nftables)', link: 'lesson/nftables/what' },
   ],
+  topology: { hosts: ['ws01', 'ns1', 'sw01'], added: [{ id: 'srv02', network: 'servers', lines: ['target 10.0.20.20 (starts on DHCP)', 'sw01 port swp10', 'sshd, nginx: you configure it'] }] },
   setupNote: 'This lab adds **srv02** (eth0, MAC 52:54:00:c3:00:14), cabled to sw01 port **swp10**. Target: VLAN 20, 10.0.20.20.',
   terminals: [
     { hostId: 'srv02', user: 'root', label: 'srv02 console (root)', banner: 'Console of the new server srv02 (root, from the hypervisor). Fresh Debian 12 install; alice\'s password on srv02 is "srv02-alice".' },
