@@ -5,8 +5,14 @@ export function Editor({ request, onSave, onClose }: { request: EditorRequest; o
   const [text, setText] = useState(request.content);
   const [error, setError] = useState<string | null>(null);
   const dirty = text !== request.content;
+  const close = () => { if (!dirty || confirm('Discard unsaved changes?')) onClose(); };
+  const save = () => setError(onSave(text.endsWith('\n') || text === '' ? text : text + '\n'));
   return (
-    <div className="modal-bg" role="dialog" aria-modal="true" aria-label={`Editing ${request.path}`}>
+    <div className="modal-bg" role="dialog" aria-modal="true" aria-label={`Editing ${request.path}`}
+      onKeyDown={(e) => {
+        // Esc is deliberately not bound: vi users press it while editing.
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (!request.readOnly && dirty) save(); }
+      }}>
       <div className="modal">
         <div className="spread">
           <strong className="mono">{request.hostId}:{request.path}{request.isNew ? ' (new file)' : ''}{request.readOnly ? ' [read-only]' : ''}</strong>
@@ -24,8 +30,8 @@ export function Editor({ request, onSave, onClose }: { request: EditorRequest; o
           }} />
         {error && <div className="feedback bad">{error}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button onClick={() => { if (!dirty || confirm('Discard unsaved changes?')) onClose(); }}>Close</button>
-          <button className="primary" disabled={request.readOnly || !dirty} onClick={() => setError(onSave(text.endsWith('\n') || text === '' ? text : text + '\n'))}>Save</button>
+          <button onClick={close}>Close</button>
+          <button className="primary" disabled={request.readOnly || !dirty} onClick={save} title="Save (Ctrl+S)">Save</button>
         </div>
       </div>
     </div>

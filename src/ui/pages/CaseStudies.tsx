@@ -21,7 +21,7 @@ export function CaseStudyList() {
         {CASE_STUDIES.map((c) => {
           const solved = c.scenarioId && progress.attempts.some((a) => a.scenarioId === c.scenarioId && a.status === 'resolved');
           return (
-            <div className="card" key={c.id}>
+            <div className="card card-item" key={c.id}>
               <div className="spread"><strong>{c.letter}. {c.title}</strong><span className="badge">{c.level}</span></div>
               <p className="small muted">{c.platforms.join(' · ')}</p>
               <div className="small"><Inline text={c.symptoms.split('\n')[0]} /></div>

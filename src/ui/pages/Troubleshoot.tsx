@@ -23,7 +23,7 @@ function TicketCard({ s }: { s: Scenario }) {
   const best = attempts.find((a) => a.status === 'resolved') ?? attempts.find((a) => a.status === 'revealed');
   const solvedParts = (s.parts ?? []).filter((p) => progress.attempts.some((a) => a.scenarioId === p && a.status === 'resolved')).length;
   return (
-    <div className="card">
+    <div className="card card-item">
       <div className="spread"><strong>{s.title}</strong>
         <span className="row">
           <span className="badge">{s.difficulty}</span>

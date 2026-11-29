@@ -62,7 +62,7 @@ export function Search() {
   return (
     <div className="page">
       <h1>Search: “{q}”</h1>
-      {hits.length === 0 && <p className="muted">No results. Searches lessons, guides, the reference library, case studies, glossary, tickets, assessments and curriculum.</p>}
+      {hits.length === 0 && <p className="empty">No results. Search covers lessons, guides, the reference library, case studies, the glossary, tickets and assessments.</p>}
       {hits.map((h, i) => (
         <div key={i} className="card" style={{ marginBottom: 8, cursor: 'pointer' }} onClick={() => go(h.link)}>
           <div className="small muted">{h.kind}</div>

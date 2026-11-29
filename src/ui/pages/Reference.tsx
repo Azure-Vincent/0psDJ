@@ -186,7 +186,7 @@ export function Reference({ initialTab }: { initialTab?: Tab }) {
             {select('Symptom', symptom, setSymptom, facets.symptom)}
             <span className="small muted">{list.length} of {ofKind.length}</span>
           </div>
-          {list.length === 0 && <p className="muted">Nothing matches these filters.</p>}
+          {list.length === 0 && <p className="empty">Nothing matches these filters.</p>}
           {list.map((e) => (
             <EntryCard key={e.id} e={e} open={open === e.id} toggle={() => { setOpen(open === e.id ? null : e.id); if (open !== e.id) history.replaceState(null, '', `#/reference?id=${encodeURIComponent(e.id)}`); }} />
           ))}

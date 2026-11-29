@@ -18,61 +18,101 @@ import { useUpdateStatus } from './updater';
 import { LESSONS } from '../content/lessons';
 import { CURRICULUM } from '../content/curriculum';
 
-const NAV: [string, string, string?][] = [
-  ['start', 'Start here'],
-  ['dashboard', 'Dashboard'],
-  ['curriculum', 'Curriculum'],
-  // Lessons grouped by curriculum module, in module order.
-  ...CURRICULUM.flatMap((m): [string, string, string?][] => {
-    const ls = LESSONS.filter((l) => l.moduleId === m.id);
-    return ls.length ? [[`#${m.title}`, ''], ...ls.map((l): [string, string, string] => [`lesson/${l.id}/what`, l.title.split(':')[0], `lesson/${l.id}`])] : [];
-  }),
-  ['#Practice', ''],
-  ['labs', 'Guided labs', 'labs'],
-  ['builder', 'Infrastructure Builder'],
-  ['troubleshoot', 'Troubleshooting lab', 'troubleshoot'],
-  ['cases', 'Case studies', 'cases'],
-  ['packets', 'Packet Lab'],
-  ['#Reference', ''],
-  ['reference', 'Reference library'],
-  ['glossary', 'Glossary'],
-  ['history', 'History'],
-  ['settings', 'Settings'],
+interface NavItem { path: string; label: string; prefix?: string }
+interface NavGroup { id: string; title: string; items: NavItem[]; lessons?: boolean }
+
+const TOP: NavItem[] = [
+  { path: 'start', label: 'Start here' },
+  { path: 'dashboard', label: 'Dashboard' },
+  { path: 'curriculum', label: 'Curriculum' },
 ];
 
-const SIDEBAR_KEY = 'infralab.sidebar';
+// Lessons grouped by curriculum module (collapsible), then practice and reference.
+const GROUPS: NavGroup[] = [
+  ...CURRICULUM.flatMap((m): NavGroup[] => {
+    const ls = LESSONS.filter((l) => l.moduleId === m.id);
+    return ls.length ? [{ id: `m-${m.id}`, title: m.title, lessons: true, items: ls.map((l) => ({ path: `lesson/${l.id}/what`, label: l.title.split(':')[0], prefix: `lesson/${l.id}/` })) }] : [];
+  }),
+  {
+    id: 'practice', title: 'Practice', items: [
+      { path: 'labs', label: 'Guided labs', prefix: 'labs' },
+      { path: 'builder', label: 'Infrastructure Builder' },
+      { path: 'troubleshoot', label: 'Troubleshooting lab', prefix: 'troubleshoot' },
+      { path: 'cases', label: 'Case studies', prefix: 'cases' },
+      { path: 'packets', label: 'Packet Lab' },
+    ],
+  },
+  {
+    id: 'reference', title: 'Reference', items: [
+      { path: 'reference', label: 'Reference library' },
+      { path: 'glossary', label: 'Glossary' },
+      { path: 'history', label: 'History' },
+      { path: 'settings', label: 'Settings' },
+    ],
+  },
+];
 
-function readCollapsed(): boolean {
+const ALL_ITEMS = [...TOP, ...GROUPS.flatMap((g) => g.items)];
+
+const SIDEBAR_KEY = 'infralab.sidebar';
+const GROUPS_KEY = 'infralab.navGroups';
+/** Below this width the sidebar becomes a drawer opened from the top bar. */
+const NARROW = '(max-width: 900px)';
+
+function readStored<T>(key: string, parse: (raw: string | null) => T): T {
   try {
-    return localStorage.getItem(SIDEBAR_KEY) === 'collapsed';
+    return parse(localStorage.getItem(key));
   } catch {
-    return false;
+    return parse(null);
   }
 }
+
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable (private window): the choice lasts for this session only.
+  }
+}
+
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia(NARROW).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW);
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
+const isActive = (item: NavItem, path: string, head: string) => (item.prefix ? `${path}/`.startsWith(item.prefix.endsWith('/') ? item.prefix : `${item.prefix}/`) : path === item.path || head === item.path);
 
 function Shell() {
   const route = useRoute();
   const { progress } = useProgress();
   const [q, setQ] = useState('');
   const [update] = useUpdateStatus();
-  // The sidebar can be hidden to give lessons, labs and terminals the full width (Ctrl+\ toggles it).
-  const [collapsed, setCollapsed] = useState(readCollapsed);
-  const toggleSidebar = () => setCollapsed((c) => !c);
+  const narrow = useNarrow();
+  // Wide screens: the sidebar can be hidden to give lessons, labs and terminals the full width (Ctrl+\ toggles it).
+  const [collapsed, setCollapsed] = useState(() => readStored(SIDEBAR_KEY, (r) => r === 'collapsed'));
+  // Narrow screens: the sidebar is a drawer, closed until the menu button is pressed.
+  const [drawer, setDrawer] = useState(false);
+  // Which navigation groups the reader has opened or closed (the group of the current page is always open).
+  const [groups, setGroups] = useState<Record<string, boolean>>(() => readStored(GROUPS_KEY, (r) => { const v: unknown = r ? JSON.parse(r) : null; return (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, boolean>; }));
+  const path = route.join('/');
+  const [head, a, b] = route;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
-    } catch {
-      // Storage unavailable (private window): the choice lasts for this session only.
-    }
-  }, [collapsed]);
+  useEffect(() => store(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open'), [collapsed]);
+  useEffect(() => store(GROUPS_KEY, JSON.stringify(groups)), [groups]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
         e.preventDefault();
-        setCollapsed((c) => !c);
-      }
+        if (window.matchMedia(NARROW).matches) setDrawer((d) => !d);
+        else setCollapsed((c) => !c);
+      } else if (e.key === 'Escape') setDrawer(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -84,11 +124,23 @@ function Shell() {
     else document.documentElement.setAttribute('data-theme', t);
   }, [progress.settings.theme]);
 
+  const current = ALL_ITEMS.find((i) => isActive(i, path, head));
+  const pageTitle = head === 'search' ? 'Search' : current?.label ?? 'Dashboard';
+
+  // A new page starts at the top, closes the drawer, and names itself in the window title.
   useEffect(() => {
     document.querySelector('.main')?.scrollTo({ top: 0 });
-  }, [route.join('/')]);
+    setDrawer(false);
+    document.title = `${pageTitle} · Cyber Owl Lab`;
+  }, [path, pageTitle]);
 
-  const [head, a, b] = route;
+  // The drawer takes focus when it opens, and the page behind it is inert until it closes.
+  useEffect(() => {
+    const open = narrow && drawer;
+    document.getElementById('main')?.toggleAttribute('inert', open);
+    if (open) document.querySelector<HTMLElement>('#sidebar .rail-toggle')?.focus();
+  }, [narrow, drawer]);
+
   let page;
   switch (head) {
     case 'start': page = <StartHere />; break;
@@ -107,29 +159,55 @@ function Shell() {
     case 'search': page = <Search key={window.location.hash} />; break;
     default: page = <Dashboard />;
   }
-  const isActive = (path: string, prefix?: string) => (prefix ? route.join('/').startsWith(prefix) : route.join('/') === path || head === path);
+
+  const link = (i: NavItem) => {
+    const active = (head === '' || head === undefined) && i.path === 'dashboard' ? true : isActive(i, path, head);
+    return <a key={i.path} href={`#/${i.path}`} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{i.label}</a>;
+  };
+  const hidden = narrow ? !drawer : collapsed;
+  const toggle = () => (narrow ? setDrawer((d) => !d) : setCollapsed((c) => !c));
 
   return (
-    <div className={`app${collapsed ? ' collapsed' : ''}`}>
-      {collapsed && (
+    <div className={`app${!narrow && collapsed ? ' collapsed' : ''}${narrow ? ' narrow' : ''}`}>
+      <button type="button" className="skip-link" onClick={() => document.getElementById('main')?.focus()}>Skip to content</button>
+      {narrow && (
+        <header className="topbar">
+          <button type="button" className="rail-toggle" onClick={toggle} aria-label={drawer ? 'Close menu' : 'Open menu'} aria-expanded={drawer} aria-controls="sidebar">☰</button>
+          <span className="topbar-brand"><span aria-hidden>🦉</span> Cyber Owl Lab</span>
+          <span className="topbar-page">{pageTitle}</span>
+        </header>
+      )}
+      {!narrow && collapsed && (
         <div className="rail">
-          <button className="rail-toggle" onClick={toggleSidebar} aria-label="Show sidebar" aria-expanded={false} title="Show sidebar (Ctrl+\)">☰</button>
+          <button type="button" className="rail-toggle" onClick={toggle} aria-label="Show sidebar" aria-expanded={false} aria-controls="sidebar" title="Show sidebar (Ctrl+\)">☰</button>
         </div>
       )}
-      <aside className="sidebar" hidden={collapsed}>
+      {narrow && drawer && <div className="drawer-backdrop" onClick={() => setDrawer(false)} aria-hidden />}
+      <aside id="sidebar" className="sidebar" hidden={hidden}>
         <div className="brand">
           <span aria-hidden>🦉</span> Cyber Owl Lab
-          <button className="rail-toggle" style={{ marginLeft: 'auto' }} onClick={toggleSidebar} aria-label="Hide sidebar" aria-expanded title="Hide sidebar (Ctrl+\)">«</button>
+          <button type="button" className="rail-toggle" style={{ marginLeft: 'auto' }} onClick={toggle} aria-label={narrow ? 'Close menu' : 'Hide sidebar'} aria-expanded title={narrow ? 'Close menu' : 'Hide sidebar (Ctrl+\\)'}>{narrow ? '✕' : '«'}</button>
         </div>
-        <form className="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go(`search?q=${encodeURIComponent(q.trim())}`); }}>
-          <input placeholder="Search lessons, commands…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+        <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go(`search?q=${encodeURIComponent(q.trim())}`); }}>
+          <input type="search" placeholder="Search lessons, commands…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
         </form>
-        <nav className="nav">
-          {NAV.map(([path, label, prefix]) =>
-            path.startsWith('#') ? <div key={path} className="group">{path.slice(1)}</div> : (
-              <a key={path} href={`#/${path}`} className={isActive(path, prefix) ? 'active' : ''}>{label}</a>
-            ),
-          )}
+        <nav className="nav" aria-label="Main">
+          {TOP.map(link)}
+          {GROUPS.map((g) => {
+            const hasActive = g.items.some((i) => isActive(i, path, head));
+            // Lesson modules start closed (the list is long); practice and reference start open.
+            const open = hasActive || (groups[g.id] ?? !g.lessons);
+            return (
+              <div key={g.id} className="nav-group">
+                <button type="button" className="group" aria-expanded={open} aria-controls={`nav-${g.id}`} onClick={() => setGroups((s) => ({ ...s, [g.id]: !open }))} disabled={hasActive} title={hasActive ? 'Contains the current page' : undefined}>
+                  <span className="group-caret" aria-hidden>{open ? '▾' : '▸'}</span>
+                  <span className="group-title">{g.title}</span>
+                  {g.lessons && <span className="group-count" aria-label={`${g.items.length} lessons`}>{g.items.length}</span>}
+                </button>
+                <div id={`nav-${g.id}`} className="group-items" hidden={!open}>{g.items.map(link)}</div>
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-foot">
           Offline · progress saved locally
@@ -138,7 +216,7 @@ function Shell() {
           )}
         </div>
       </aside>
-      <main className="main">{page}</main>
+      <main id="main" className="main" tabIndex={-1}>{page}</main>
     </div>
   );
 }

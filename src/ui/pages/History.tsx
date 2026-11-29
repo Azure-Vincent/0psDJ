@@ -35,7 +35,7 @@ export function History({ id }: { id?: string }) {
   return (
     <div className="page">
       <h1>Troubleshooting history</h1>
-      {attempts.length === 0 ? <p className="muted">No attempts yet. Open a ticket in the Troubleshooting lab.</p> : (
+      {attempts.length === 0 ? <p className="empty">No attempts yet. <a href="#/troubleshoot">Open a ticket in the Troubleshooting lab</a>.</p> : (
         <table>
           <thead><tr><th>Started</th><th>Ticket</th><th>Status</th><th>Hints</th><th>Diagnoses</th><th>Verifications</th><th>Commands</th><th /></tr></thead>
           <tbody>
