@@ -9,8 +9,12 @@ export function Glossary() {
   return (
     <div className="page">
       <h1>Glossary</h1>
-      <input placeholder="Filter terms…" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 12, width: 320 }} />
-      <table>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <input type="search" placeholder="Filter terms…" aria-label="Filter glossary terms" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 320 }} />
+        <span className="small muted" role="status">{list.length} of {GLOSSARY.length} terms</span>
+      </div>
+      {list.length === 0 && <p className="empty">No term matches "{q}".</p>}
+      <table hidden={list.length === 0}>
         <tbody>
           {list.map((g) => (
             <tr key={g.term} id={`term-${g.term}`}>

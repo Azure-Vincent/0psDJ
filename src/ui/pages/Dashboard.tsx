@@ -120,7 +120,7 @@ export function Dashboard() {
       <div className="grid2" style={{ marginTop: 14 }}>
         <section className="card">
           <h3>In progress</h3>
-          {openLabs.length === 0 && openTickets.length === 0 && <p className="small muted">Nothing open. Labs and tickets you start appear here.</p>}
+          {openLabs.length === 0 && openTickets.length === 0 && <p className="empty small">Nothing open. Labs and tickets you start appear here.</p>}
           {openLabs.map(({ l, p }) => (
             <div key={l.id} className="dash-item">
               <div>
@@ -231,7 +231,7 @@ export function Dashboard() {
       </details>
 
       <h2>Recent troubleshooting</h2>
-      {recent.length === 0 ? <p className="muted small">No attempts yet. <button type="button" className="link" onClick={() => go('troubleshoot')}>Open the troubleshooting lab</button>.</p> : (
+      {recent.length === 0 ? <p className="empty small">No attempts yet. <button type="button" className="link" onClick={() => go('troubleshoot')}>Open the troubleshooting lab</button>.</p> : (
         <table>
           <thead><tr><th>Ticket</th><th>Status</th><th>Hints</th><th>Diagnoses</th><th>Commands</th><th /></tr></thead>
           <tbody>
