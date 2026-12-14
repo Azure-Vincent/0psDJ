@@ -170,15 +170,15 @@ export const IDENTITY_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Directory services (LDAP/LDAPS) and RADIUS',
   level: 'intermediate',
-  summary: 'Use Active Directory from applications and network devices: the LDAP tree, DNs, binds and searches, service accounts, LDAPS, StartTLS and the DC\'s signing policy, AD\'s error codes and lockouts; then RADIUS: NAS and server, shared secrets, FreeRADIUS with an LDAP back end and a group policy, pam_radius_auth, and a break-glass account.',
+  summary: 'You\'ll learn to use Active Directory from applications and network devices. We start with the LDAP tree, DNs, binds and searches, service accounts, LDAPS, StartTLS and the DC\'s signing policy, and AD\'s error codes and lockouts. Then we move on to RADIUS: the NAS and the server, shared secrets, FreeRADIUS with an LDAP back end and a group policy, pam_radius_auth, and a break-glass account.',
   concepts: ['id.ldap', 'id.radius', 'tls.pki', 'fw.path'],
   what: `
-In most companies the **directory** is **Active Directory** (AD), the directory of a Windows domain (see [Active Directory and Kerberos](#/lesson/ad-kerberos/what)). It holds each person's mail address, phone number, team and password. Windows logons use it through Kerberos; everything else (a Linux web application, a phone book, a VPN gateway, a router) uses **LDAP** or **RADIUS**.
+In most companies the **directory** is **Active Directory** (AD), the directory of a Windows domain (see [Active Directory and Kerberos](#/lesson/ad-kerberos/what)). It holds each person's mail address, phone number, team and password. Windows logons use it through Kerberos. Everything else, whether that's a Linux web application, a phone book, a VPN gateway or a router, uses **LDAP** or **RADIUS** instead.
 
 ### Directories and LDAP
-With **LDAP** (Lightweight Directory Access Protocol) a program asks a directory questions: "what is the mail address of the entry with login name bob?", "is this alice's password?", "which groups is dana in?". It runs over TCP 389, or as **LDAPS** on 636: LDAP inside **TLS**, encrypted and with the server proving its identity by a certificate (see [TLS](#/lesson/tls/what)).
+**LDAP** (Lightweight Directory Access Protocol) is how a program asks a directory questions. Think of questions like "what is the mail address of the entry with login name bob?", "is this alice's password?" or "which groups is dana in?". LDAP runs over TCP 389. There's also **LDAPS** on 636, which is LDAP inside **TLS**: the traffic is encrypted, and the server proves its identity with a certificate (see [TLS](#/lesson/tls/what)).
 
-Applications that use the directory need no user lists of their own: a person has **one** password, and disabling one account in AD locks the person out everywhere.
+Why would an application bother with the directory at all? Because then it needs no user list of its own. A person has **one** password, and when you disable one account in AD, that person is locked out everywhere.
 
 :::practice
 Q: Why should an intranet application look people up in AD instead of keeping its own user table?
@@ -188,42 +188,45 @@ A: **389** for LDAP (clear text, or StartTLS) and **636** for LDAPS.
 :::
 
 ### RADIUS and network devices
-Routers, switches, VPN gateways and Wi-Fi access points are not part of the domain and do not speak LDAP well. They use **RADIUS** (Remote Authentication Dial-In User Service): the device, called the **NAS** (network access server), sends the user name and password to a **RADIUS server** in one UDP packet and gets back **accept** or **reject**. The server asks the directory and applies a policy ("only the network team").
+Routers, switches, VPN gateways and Wi-Fi access points aren't part of the domain, and they don't speak LDAP well. So they use **RADIUS** (Remote Authentication Dial-In User Service).
+
+Here's how it works. The device the user logs in to is called the **NAS** (network access server). It sends the user name and password to a **RADIUS server** in one UDP packet, and it gets back **accept** or **reject**. To decide, the server asks the directory and applies a policy, for example "only the network team".
 
 :::practice
-Q: In RADIUS, what is the NAS?
+Q: In RADIUS, what's the NAS?
 A: The device the user logs in to (router, switch, VPN gateway, access point). It forwards the login to the RADIUS server and acts on the answer.
 Q: Which transport and port does RADIUS authentication use?
 A: **UDP 1812** (accounting: UDP 1813).
 :::
 
 ### Authentication, authorisation and accounting
-Three questions, often called **AAA**:
+Every login raises three questions, and together they're often called **AAA**:
 - **Authentication**: is this really alice? (the password is right)
-- **Authorisation**: may alice do this, here? (she is in Network-Admins, so she may log in to routers)
+- **Authorisation**: may alice do this, here? (she's in Network-Admins, so she may log in to routers)
 - **Accounting**: what did she do, and when? (session start and stop records)
 
-A login can fail at either of the first two.
+Keep the first two apart when you troubleshoot, because a login can fail at either of them.
 
 :::practice
 Q: Dana's password works on her PC but the router refuses her. Which of the three A's is the likely problem?
-A: **Authorisation**: her password is fine (authentication), but the policy does not allow her on that device.
+A: **Authorisation**: her password is fine (authentication), but the policy doesn't allow her on that device.
 Q: Which A records when a session started and stopped?
 A: **Accounting**.
 :::
 
 ### In the lab
-- **dc01** (10.0.20.5) is the domain controller of **ad.corp.lab** (NetBIOS name CORP): LDAP on 389, LDAPS on 636, the global catalog on 3268. Its LDAPS certificate is for **dc01.ad.corp.lab**, issued by **Corp Lab Issuing CA 1** (root: Corp Lab Root CA); ns1 has the record for that name.
-- **OU=Service Accounts** holds **svc-ldap** (the phone book) and **svc-radius** (RADIUS). The group **Network-Admins** has alice as its member; users include alice, bob and dana.
-- **srv01** runs the intranet phone book: \`/usr/local/bin/phonebook NAME\` runs ldapsearch as svc-ldap with the password in /etc/phonebook/bind.pw.
+Here's how the lab is set up:
+- **dc01** (10.0.20.5) is the domain controller of **ad.corp.lab** (NetBIOS name CORP). It serves LDAP on 389, LDAPS on 636 and the global catalog on 3268. Its LDAPS certificate is for **dc01.ad.corp.lab**, issued by **Corp Lab Issuing CA 1** (root: Corp Lab Root CA), and ns1 has the record for that name.
+- **OU=Service Accounts** holds **svc-ldap** (used by the phone book) and **svc-radius** (used by RADIUS). The group **Network-Admins** has alice as its member, and the users include alice, bob and dana.
+- **srv01** runs the intranet phone book: \`/usr/local/bin/phonebook NAME\` runs ldapsearch as svc-ldap, with the password in /etc/phonebook/bind.pw.
 - **rad01** (10.0.20.65) runs **FreeRADIUS 3.2.1** with the ldap module (svc-radius, LDAPS) and a policy that admits Network-Admins only.
-- **rtr01** is the NAS: its sshd asks rad01 first (pam_radius_auth) and keeps the local account **netadmin** for emergencies.
+- **rtr01** is the NAS. Its sshd asks rad01 first (pam_radius_auth), and it keeps the local account **netadmin** for emergencies.
 - **Lab 10** builds the RADIUS side from Debian's defaults.
 
 > Simulated: OpenLDAP 2.5 ldapsearch and ldapwhoami (simple binds, ldap.conf), AD's answers (bind errors 49 with data 52e/775/533/532, the signing policy, lockout with events 4625 and 4740), certificate checks for LDAPS and StartTLS, FreeRADIUS (clients.conf, ldap and files modules, radius.log, freeradius -C/-XC), radtest, pam_radius_auth with fallback to local accounts. Not simulated: ldapmodify, SASL/Kerberos binds, an OpenLDAP server, RADIUS accounting, EAP/802.1X, CHAP, NPS.
 
 :::practice
-Q: In the lab, which account does the phone book bind as, and where is its password?
+Q: In the lab, which account does the phone book bind as, and where's its password?
 A: **svc-ldap** (CN=svc-ldap,OU=Service Accounts,DC=ad,DC=corp,DC=lab); the password is in **/etc/phonebook/bind.pw** on srv01.
 Q: Which machine is the NAS in the lab, and which is the RADIUS server?
 A: **rtr01** is the NAS; **rad01** (10.0.20.65) is the RADIUS server.
@@ -233,53 +236,57 @@ A: **rtr01** is the NAS; **rad01** (10.0.20.65) is the RADIUS server.
 
   internals: `
 ### 1. Entries, DNs and the tree
-A directory is a **tree**. Every entry has a **distinguished name (DN)**: its own name (the **RDN**) followed by the names of its parents, up to the root:
+A directory is organised as a **tree**. Every entry in it has a **distinguished name (DN)**, and the DN works like a full path: it starts with the entry's own name (the **RDN**) and then lists the names of its parents, all the way up to the root. Here are two:
 \`\`\`
 CN=Bob Keller,CN=Users,DC=ad,DC=corp,DC=lab
 CN=svc-ldap,OU=Service Accounts,DC=ad,DC=corp,DC=lab
 \`\`\`
-- **DC=** (domain component): the domain ad.corp.lab becomes DC=ad,DC=corp,DC=lab, the root of the tree (the **naming context**).
-- **OU=** (organisational unit): a folder you create (Service Accounts).
+Read them from right to left and you walk down the tree. The three kinds of names you see mean different things:
+- **DC=** (domain component): the domain ad.corp.lab becomes DC=ad,DC=corp,DC=lab. That's the root of the tree (the **naming context**).
+- **OU=** (organisational unit): a folder you create yourself (Service Accounts).
 - **CN=** (common name): an object, or a built-in container such as CN=Users.
 
-Each entry has **attributes**: objectClass (user, group, computer), sAMAccountName (the login name, alice), userPrincipalName (alice@ad.corp.lab), displayName, mail, **memberOf** (the groups of a user) and **member** (the members of a group), userAccountControl (disabled or not), badPwdCount, lockoutTime. An OpenLDAP server uses other names for the same ideas (uid instead of sAMAccountName), which is why examples copied from the Internet often do not work against AD.
+Each entry also has **attributes**. On a user you'll meet objectClass (user, group, computer), sAMAccountName (the login name, alice), userPrincipalName (alice@ad.corp.lab), displayName, mail, **memberOf** (the groups of a user) and **member** (the members of a group), userAccountControl (disabled or not), badPwdCount and lockoutTime.
+
+One thing to watch for: an OpenLDAP server uses other names for the same ideas (uid instead of sAMAccountName). That's why examples copied from the Internet often don't work against AD.
 
 :::practice
-Q: What is the DN of the domain root for the domain ad.corp.lab?
+Q: What's the DN of the domain root for the domain ad.corp.lab?
 A: **DC=ad,DC=corp,DC=lab**.
 Q: Which attribute holds a user's login name in Active Directory, and which one lists her groups?
 A: **sAMAccountName** for the login name; **memberOf** for her groups.
 :::
 
 ### 2. Binds and service accounts
-Before a client can read the directory it **binds**: it logs in to the LDAP connection. A **simple bind** sends a DN (or alice@ad.corp.lab, or CORP\\alice) and a password; the OpenLDAP tools do a simple bind with **-x** (without it they try SASL/GSS-SPNEGO, which needs a Kerberos ticket). A bind with no name or no password is **anonymous**.
+Before a client can read the directory, it **binds**, which means it logs in to the LDAP connection. A **simple bind** sends a DN (or alice@ad.corp.lab, or CORP\\alice) and a password. The OpenLDAP tools do a simple bind when you give them **-x**. Without it they try SASL/GSS-SPNEGO, and that needs a Kerberos ticket. A bind with no name or no password is **anonymous**.
 
-Active Directory lets anonymous clients read **only the rootDSE** (the server's own description: naming contexts, dnsHostName, supported features). Any other anonymous search gets **"Operations error (1)"** with 000004DC "a successful bind must be completed".
+So what can an anonymous client see? Active Directory lets it read **only the rootDSE**, which is the server's own description (naming contexts, dnsHostName, supported features). Any other anonymous search gets **"Operations error (1)"** with 000004DC "a successful bind must be completed".
 
-Applications therefore bind as a **service account**: a dedicated, read-only account (svc-ldap) whose password lives in a file only the application can read (\`-y /etc/phonebook/bind.pw\`). Never a person's account (it breaks when the person leaves or changes the password) and never an administrator (far too much power).
+That's why applications bind as a **service account**: a dedicated, read-only account (svc-ldap) whose password lives in a file only the application can read (\`-y /etc/phonebook/bind.pw\`). Why not use a person's account? Because it breaks when the person leaves or changes the password. And never an administrator, because that gives the application far too much power.
 
-A failed bind is **"Invalid credentials (49)"**; AD puts the real reason in the **data** code of the additional info:
+When a bind fails, you get **"Invalid credentials (49)"**. That alone doesn't tell you much, but AD puts the real reason in the **data** code of the additional info:
 - **52e** wrong password (or unknown user),
 - **775** account **locked out**,
 - **533** account disabled,
 - **532** password expired.
 
-Every wrong password raises the account's bad-password count. At the domain's **lockout threshold** (5 here) AD locks the account (event **4740** on the DC, with the name of the calling computer) and from then on every bind fails with 775, **even with the right password**.
+Lockouts deserve a closer look. Every wrong password raises the account's bad-password count. When the count reaches the domain's **lockout threshold** (5 here), AD locks the account and logs event **4740** on the DC, with the name of the calling computer. From then on every bind fails with 775, **even with the right password**.
 
 :::practice
 Q: A bind fails with "Invalid credentials (49)" and "data 775". The password in the file is correct. Why does it still fail?
-A: **775** means the account is **locked out**: AD refuses every bind until it is unlocked (or the lockout duration ends), whatever the password.
+A: **775** means the account is **locked out**: AD refuses every bind until it's unlocked (or the lockout duration ends), whatever the password.
 Q: Why does ldapsearch without -x fail against AD with a SASL/GSS-SPNEGO error?
 A: Without **-x** the tools try a **SASL** bind, which needs Kerberos credentials; **-x** asks for a simple bind with a DN and password.
 :::
 
 ### 3. Searches: base, scope, filter
-A search has four parts:
+Once you've bound, you can search. A search has four parts, and you'll set each one on the command line or in ldap.conf:
 - **base**: where to start (\`-b 'DC=ad,DC=corp,DC=lab'\`, or BASE in ldap.conf);
-- **scope**: \`-s base\` (only the base entry), \`one\` (its direct children), \`sub\` (the base and everything below, the default), \`children\` (everything below, not the base);
-- **filter** (RFC 4515), always in brackets: \`(sAMAccountName=bob)\`, \`(&(objectClass=user)(memberOf=CN=Network-Admins,CN=Users,DC=ad,DC=corp,DC=lab))\`, \`(|(mail=*)(telephoneNumber=*))\`, \`(!(userAccountControl=514))\`; \`*\` alone means "has the attribute";
+- **scope**: how far below the base to look. \`-s base\` (only the base entry), \`one\` (its direct children), \`sub\` (the base and everything below, the default), \`children\` (everything below, but not the base);
+- **filter** (RFC 4515), always in brackets: \`(sAMAccountName=bob)\`, \`(&(objectClass=user)(memberOf=CN=Network-Admins,CN=Users,DC=ad,DC=corp,DC=lab))\`, \`(|(mail=*)(telephoneNumber=*))\`, \`(!(userAccountControl=514))\`. A \`*\` alone means "has the attribute";
 - **attributes** to return (\`displayName mail\`; none means all).
 
+Here's a search for bob, asking for two attributes:
 \`\`\`
 $ ldapsearch -x -LLL -D 'CN=svc-ldap,…' -y /etc/phonebook/bind.pw '(sAMAccountName=bob)' displayName mail
 dn: CN=Bob Keller,CN=Users,DC=ad,DC=corp,DC=lab
@@ -288,42 +295,50 @@ mail: bob@corp.lab
 
 # refldap://ForestDnsZones.ad.corp.lab/DC=ForestDnsZones,DC=ad,DC=corp,DC=lab
 \`\`\`
-The **refldap** lines are **referrals**: a subtree search from the domain root tells the client that other partitions (DNS zones, Configuration) exist elsewhere. They are normal; the global catalog (port 3268) answers without them. A base that does not exist gives **"No such object (32)"** with the closest existing DN ("Matched DN").
+Notice the **refldap** line at the end. These lines are **referrals**: a subtree search from the domain root tells the client that other partitions (DNS zones, Configuration) exist elsewhere. They're normal, and the global catalog (port 3268) answers without them.
+
+What if the base is wrong? A base that doesn't exist gives **"No such object (32)"**, together with the closest existing DN ("Matched DN").
 
 :::practice
-Q: You want only the entries directly inside OU=Service Accounts, not the OU itself. Which scope?
+Q: You want only the entries directly inside OU=Service Accounts, not the OU itself. Which scope do you use?
 A: **one** (\`-s one\` with that OU as the base).
 Q: Write a filter for user objects whose login name is dana.
 A: \`(&(objectClass=user)(sAMAccountName=dana))\`
 :::
 
 ### 4. LDAPS, StartTLS and LDAP signing
-A simple bind sends the password as it is. On plain LDAP (389) anyone on the path can read it. Two ways to protect it:
-- **LDAPS**: \`ldaps://dc01.ad.corp.lab\` (port 636), TLS from the first byte;
-- **StartTLS**: \`ldap://\` on 389, then the client asks to switch to TLS (\`-ZZ\`: TLS is required; \`-Z\`: try it, continue without).
+A simple bind sends the password as it is. On plain LDAP (389), that means anyone on the path can read it. There are two ways to protect it:
+- **LDAPS**: \`ldaps://dc01.ad.corp.lab\` (port 636), with TLS from the first byte;
+- **StartTLS**: \`ldap://\` on 389, and then the client asks to switch to TLS (\`-ZZ\`: TLS is required; \`-Z\`: try it, and continue without it if it fails).
 
-Either way, the client checks the DC's **certificate**: it must chain to a CA in **TLS_CACERT** (Debian: /etc/ssl/certs/ca-certificates.crt, where update-ca-certificates puts the internal root) and its name must match the name in the URI. libldap reports TLS problems as **"Can't contact LDAP server (-1)"**, with the reason in the additional info: "certificate verify failed (unable to get local issuer certificate)", "could not load CA certificate file", "hostname does not match CN in peer certificate" (for example when you connect by IP address). **TLS_REQCERT** decides what happens: demand (the default: refuse), never/allow (no protection at all: anyone can pretend to be the DC and collect passwords).
+Either way, the client checks the DC's **certificate**, and two things must be true. It must chain to a CA in **TLS_CACERT** (on Debian that's /etc/ssl/certs/ca-certificates.crt, where update-ca-certificates puts the internal root). And its name must match the name in the URI.
 
-Domain controllers can **require signing**: with **LDAPServerIntegrity = 2** (the policy "LDAP server signing requirements: Require signing") a simple bind over plain LDAP is refused with **"Strong(er) authentication required (8)"**; over LDAPS or StartTLS it works. Turning this on is good hardening; the fix for a client that breaks is TLS, not rolling back.
+When that check fails, the message can mislead you. libldap reports TLS problems as **"Can't contact LDAP server (-1)"**, and the actual reason is in the additional info: "certificate verify failed (unable to get local issuer certificate)", "could not load CA certificate file", or "hostname does not match CN in peer certificate" (for example when you connect by IP address).
+
+**TLS_REQCERT** decides what happens with a certificate that can't be verified. demand is the default, and it refuses. never/allow give you no protection at all, because then anyone can pretend to be the DC and collect passwords.
+
+There's one more protection on the server side. Domain controllers can **require signing**. With **LDAPServerIntegrity = 2** (the policy "LDAP server signing requirements: Require signing"), a simple bind over plain LDAP is refused with **"Strong(er) authentication required (8)"**, while over LDAPS or StartTLS it works. Turning this on is good hardening. If a client breaks afterwards, the fix is to give that client TLS, not to roll the policy back.
 
 :::practice
 Q: ldapwhoami -H ldaps://10.0.20.5 fails with "hostname does not match CN in peer certificate", while ldaps://dc01.ad.corp.lab works. Why?
-A: The certificate is issued for **dc01.ad.corp.lab**; connecting by IP address gives a name the certificate does not contain.
-Q: What is the difference between -Z and -ZZ?
-A: **-Z** tries StartTLS and continues without TLS if it fails; **-ZZ** requires it and stops if TLS cannot be set up.
+A: The certificate is issued for **dc01.ad.corp.lab**; connecting by IP address gives a name the certificate doesn't contain.
+Q: What's the difference between -Z and -ZZ?
+A: **-Z** tries StartTLS and continues without TLS if it fails; **-ZZ** requires it and stops if TLS can't be set up.
 :::
 
 ### 5. RADIUS packets and the shared secret
-A RADIUS exchange is one UDP request and one reply:
-- **Access-Request** (NAS → server, UDP 1812): User-Name, User-Password, NAS-IP-Address, NAS-Port, Calling-Station-Id (where the user comes from);
-- **Access-Accept** or **Access-Reject** (server → NAS), optionally with a **Reply-Message** and other attributes; **Access-Challenge** asks for more (one-time codes, EAP).
+Now let's turn to RADIUS. A RADIUS exchange is one UDP request and one reply:
+- **Access-Request** (NAS → server, UDP 1812): it carries User-Name, User-Password, NAS-IP-Address, NAS-Port and Calling-Station-Id (where the user comes from);
+- **Access-Accept** or **Access-Reject** (server → NAS), optionally with a **Reply-Message** and other attributes. There's also **Access-Challenge**, which asks for more (one-time codes, EAP).
 
-The NAS and the server share a **shared secret**. It is used three ways:
-- the **User-Password** is hidden with it (XOR with an MD5 hash of the secret and the request's random authenticator): not strong encryption, but not clear text;
-- the reply carries a **Response Authenticator** (MD5 over the reply and the secret), so the NAS can tell the answer is genuine;
-- the **Message-Authenticator** attribute (HMAC-MD5 with the secret) signs the whole request. radtest sends it; pam_radius_auth does not.
+The NAS and the server share a **shared secret**, and it's used in three ways:
+- the **User-Password** is hidden with it (XOR with an MD5 hash of the secret and the request's random authenticator). That's not strong encryption, but it isn't clear text either;
+- the reply carries a **Response Authenticator** (MD5 over the reply and the secret), so the NAS can tell that the answer is genuine;
+- the **Message-Authenticator** attribute (HMAC-MD5 with the secret) signs the whole request. radtest sends it; pam_radius_auth doesn't.
 
-The server accepts requests only from its **clients**, recognised by the **source IP address** of the packet. A request from an unknown address is **ignored**: no reply at all, only a log line on the server. With a wrong secret, a request with a Message-Authenticator is dropped ("invalid Message-Authenticator"); one without it is processed, but the password decrypts to garbage, so the user's bind fails and AD counts a bad password, and the NAS cannot verify the reply. A wrong secret can therefore **lock users out**.
+How does the server know who's asking? It accepts requests only from its **clients**, and it recognises them by the **source IP address** of the packet. A request from an unknown address is **ignored**: there's no reply at all, only a log line on the server.
+
+A wrong secret behaves differently depending on the request. A request with a Message-Authenticator is dropped ("invalid Message-Authenticator"). One without it is processed, but the password decrypts to garbage. So the user's bind fails and AD counts a bad password, and on top of that the NAS can't verify the reply. That's how a wrong secret can **lock users out**.
 
 :::practice
 Q: A NAS sends its requests from 10.0.20.1, but clients.conf lists it as 10.0.10.1. What does the NAS see?
@@ -333,14 +348,16 @@ A: The server decrypts the password with the wrong secret into **garbage**, bind
 :::
 
 ### 6. Inside FreeRADIUS
-FreeRADIUS (Debian: /etc/freeradius/3.0, service freeradius) handles each request in steps:
-1. **Client lookup** in **clients.conf** by source address; check the secret.
-2. **ldap module** (mods-enabled/ldap): connect to \`server\` (ldaps://dc01.ad.corp.lab), bind as \`identity\` (svc-radius), search below \`base_dn\` with the user filter \`(sAMAccountName=%{User-Name})\` and read memberOf.
-3. **files module** (mods-config/files/authorize): the first matching entry decides. \`DEFAULT LDAP-Group == "Network-Admins"\` matches members; \`DEFAULT Auth-Type := Reject\` with Reply-Message "Not a member of Network-Admins" refuses everyone else, without even checking the password.
-4. **Authenticate**: bind to the DC **as the user** with the password from the request.
-5. Answer Access-Accept or Access-Reject and log **"Login OK"** or **"Login incorrect (reason)"** in /var/log/freeradius/radius.log.
+FreeRADIUS (on Debian it lives in /etc/freeradius/3.0, and the service is freeradius) handles each request in a series of steps. Let's follow one:
+1. **Client lookup** in **clients.conf** by source address, and a check of the secret.
+2. **ldap module** (mods-enabled/ldap): it connects to \`server\` (ldaps://dc01.ad.corp.lab), binds as \`identity\` (svc-radius), searches below \`base_dn\` with the user filter \`(sAMAccountName=%{User-Name})\` and reads memberOf.
+3. **files module** (mods-config/files/authorize): here the first matching entry decides. \`DEFAULT LDAP-Group == "Network-Admins"\` matches members. \`DEFAULT Auth-Type := Reject\` with Reply-Message "Not a member of Network-Admins" refuses everyone else, without even checking the password.
+4. **Authenticate**: it binds to the DC **as the user**, with the password from the request.
+5. It answers Access-Accept or Access-Reject and logs **"Login OK"** or **"Login incorrect (reason)"** in /var/log/freeradius/radius.log.
 
-Modules live in **mods-available**; only those linked into **mods-enabled** are loaded. clients.conf is read only at **start**: \`systemctl reload\` (HUP) re-reads the modules and policy, but a new or changed client needs \`systemctl restart\`. \`freeradius -XC\` checks the configuration without starting; \`freeradius -X\` runs the server in the foreground with full debug output, which fails with "Address already in use" while the service is running.
+A few things about how the configuration is loaded will save you time. Modules live in **mods-available**, and only those linked into **mods-enabled** are loaded. clients.conf is read only at **start**: \`systemctl reload\` (HUP) re-reads the modules and policy, but a new or changed client needs \`systemctl restart\`.
+
+For testing, \`freeradius -XC\` checks the configuration without starting. \`freeradius -X\` runs the server in the foreground with full debug output, but it fails with "Address already in use" while the service is running.
 
 :::practice
 Q: You added a new client to clients.conf and ran systemctl reload freeradius. Requests from it are still ignored. Why?
@@ -350,24 +367,29 @@ A: It finds the user (service bind and search), checks the **group policy**, and
 :::
 
 ### 7. The NAS: pam_radius_auth and PAM
-On a Linux NAS, sshd asks RADIUS through **PAM** (see the PAM stack in [SSH](#/lesson/ssh/internals)). /etc/pam_radius_auth.conf lists servers as \`server[:port] secret [timeout]\`, tried in order; a server that does not answer costs its whole timeout. In /etc/pam.d/sshd:
+On a Linux NAS, sshd asks RADIUS through **PAM** (see the PAM stack in [SSH](#/lesson/ssh/internals)). /etc/pam_radius_auth.conf lists the servers as \`server[:port] secret [timeout]\`, and they're tried in order. Keep in mind that a server that doesn't answer costs its whole timeout. In /etc/pam.d/sshd it looks like this:
 \`\`\`
 auth       sufficient   pam_radius_auth.so
 @include common-auth
 \`\`\`
-**sufficient** means: if RADIUS accepts, the login succeeds at once; if it rejects or does not answer, PAM goes on to the local passwords (pam_unix). RADIUS users need a **local account without a password** (so sshd knows their uid and home), and the device keeps one local **break-glass** account (netadmin) for when RADIUS is down. pam_radius_auth logs to the sshd journal: "RADIUS server 10.0.20.65 failed to respond", "packet from RADIUS server … failed verification: The shared secret is probably incorrect.", "All RADIUS servers failed to respond."
+The word that matters is **sufficient**. It means that if RADIUS accepts, the login succeeds at once. If RADIUS rejects or doesn't answer, PAM goes on to the local passwords (pam_unix).
+
+Two kinds of local account go with this. RADIUS users need a **local account without a password**, so that sshd knows their uid and home. And the device keeps one local **break-glass** account (netadmin) for when RADIUS is down.
+
+When something goes wrong, pam_radius_auth logs to the sshd journal. These are the messages you'll see: "RADIUS server 10.0.20.65 failed to respond", "packet from RADIUS server … failed verification: The shared secret is probably incorrect.", "All RADIUS servers failed to respond."
 
 :::practice
 Q: What happens to the break-glass account if pam_radius_auth is "required" instead of "sufficient" and RADIUS is down?
 A: The RADIUS step fails for everyone, and **required** makes the whole login fail even when the local password is right: the break-glass account is locked out too.
 Q: Why do RADIUS users on rtr01 have a local account with no password?
-A: sshd needs a local **uid, home and shell**; having **no** local password means they can only get in through RADIUS, so the policy cannot be bypassed.
+A: sshd needs a local **uid, home and shell**; having **no** local password means they can only get in through RADIUS, so the policy can't be bypassed.
 :::
 
 ### 8. Beyond the lab: accounting, TACACS+ and 802.1X
+The lab covers the core. Here's what you'll meet outside it:
 - **RADIUS accounting** (UDP 1813): the NAS sends Accounting-Request Start/Stop/Interim-Update records (who, how long, how much traffic).
-- **TACACS+** (TCP 49, Cisco): separates authentication, authorisation and accounting, encrypts the whole packet, and can authorise **each command** on a device. Common for administrator logins on network gear.
-- **802.1X**: switches and access points use RADIUS with **EAP** to admit devices to the network (EAP-TLS with certificates, PEAP with passwords); the switch is the NAS.
+- **TACACS+** (TCP 49, Cisco): it separates authentication, authorisation and accounting, encrypts the whole packet, and can authorise **each command** on a device. You'll often find it for administrator logins on network gear.
+- **802.1X**: switches and access points use RADIUS with **EAP** to admit devices to the network (EAP-TLS with certificates, PEAP with passwords). Here the switch is the NAS.
 - **Two of everything**: a second RADIUS server in pam_radius_auth.conf and a second DC in the ldap module's server list.
 
 :::practice
@@ -427,7 +449,7 @@ A: The **switch** or **access point** the device connects to.
   ],
 
   configIntro: `
-Directory and RADIUS settings live in five places:
+Directory and RADIUS settings live in five places, and each one controls a different part of the login:
 - **The LDAP client**: /etc/ldap/ldap.conf (URI, BASE, TLS_CACERT, TLS_REQCERT) and the application's own settings (bind DN, password file).
 - **The RADIUS clients**: clients.conf (which NAS, from which address, with which secret).
 - **The directory back end**: mods-enabled/ldap (server, service account, base, filters, TLS).
@@ -435,14 +457,15 @@ Directory and RADIUS settings live in five places:
 - **The NAS**: /etc/pam_radius_auth.conf and /etc/pam.d/sshd.
 
 ### Check before you restart
-- \`freeradius -XC\`: reads every file like a start and ends with "Configuration appears to be OK", or names the file and line;
-- \`ldapwhoami -x -H URI -D DN -W\`: tests the URI, TLS and the account before you put them in a configuration file;
+A mistake here can lock people out of the network, so test each piece before you rely on it:
+- \`freeradius -XC\`: it reads every file the way a start would, and it ends with "Configuration appears to be OK" or names the file and line;
+- \`ldapwhoami -x -H URI -D DN -W\`: this tests the URI, TLS and the account before you put them in a configuration file;
 - after the change: \`radtest\` on the server, then one real login from the NAS.
 
 :::practice
 Q: Which command checks the whole FreeRADIUS configuration without starting the server?
 A: \`freeradius -XC\` (or -C); it ends with "Configuration appears to be OK" or names the failing file and line.
-Q: After editing only the authorize file, is a reload enough?
+Q: You edited only the authorize file. Is a reload enough?
 A: **Yes**: a reload (HUP) re-reads the modules and policy files. Only clients.conf needs a restart.
 :::
 
@@ -487,20 +510,23 @@ A: **Yes**: a reload (HUP) re-reads the modules and policy files. Only clients.c
 
   operateIntro: `
 ### Every day
-- **Lockouts**: \`Search-ADAccount -LockedOut\` should not list service accounts; event 4740 tells you which machine keeps sending a bad password.
+There are four things to look at each day:
+- **Lockouts**: \`Search-ADAccount -LockedOut\` shouldn't list any service accounts. If one shows up, event 4740 tells you which machine keeps sending a bad password.
 - **radius.log**: a run of "Login incorrect" for many users at once points at the system (secret, LDAP, certificate), not at the users.
-- **Certificates**: the DC's LDAPS certificate and the internal CA expire; renew before, and test LDAPS from every client afterwards.
-- **Group membership**: who is in Network-Admins, reviewed like any other privilege.
+- **Certificates**: the DC's LDAPS certificate and the internal CA expire. Renew them before they do, and test LDAPS from every client afterwards.
+- **Group membership**: check who is in Network-Admins, and review it like any other privilege.
 
 :::practice
 Q: radius.log shows "Login incorrect" for every user since 02:00. Is this more likely a user problem or a system problem?
-A: A **system** problem (secret, LDAP connection, certificate, service account): users do not all forget their passwords at the same moment.
+A: A **system** problem (secret, LDAP connection, certificate, service account): users don't all forget their passwords at the same moment.
 Q: Which event on the DC tells you which machine locked an account out?
 A: Event **4740** (Caller Computer Name).
 :::
 
 ### Rotating passwords and secrets
-A service account password or a shared secret exists in at least two places. Change them in **one** change: first the place that uses it (bind.pw, mods-enabled/ldap, pam_radius_auth.conf), then the directory or the server, then test at once. Changing only one side means every attempt is a wrong password, and five of them lock the account. If it happened: fix the stored copy **first**, then unlock.
+A service account password or a shared secret exists in at least two places. So you change them in **one** change, in this order: first the place that uses it (bind.pw, mods-enabled/ldap, pam_radius_auth.conf), then the directory or the server, and then you test at once.
+
+Why does the order matter? If you change only one side, every attempt is a wrong password, and five of them lock the account. If that has already happened, fix the stored copy **first**, and only then unlock.
 
 :::practice
 Q: svc-ldap is locked out because the phone book kept the old password. In which order do you fix it?
@@ -510,45 +536,49 @@ A: radtest isolates the server side, and every failed real login counts as a **b
 :::
 
 ### Break-glass and outages
-A central login is a single point of failure. Keep on every device one **local break-glass account** with a long password stored in a safe, alert when it is used, and test it after every change (stop RADIUS, log in, start RADIUS). Use pam_radius_auth as **sufficient**, keep the timeout short, and run a second RADIUS server and a second DC where devices matter.
+A central login is a single point of failure. If RADIUS goes down, what gets you into the devices? Keep one **local break-glass account** on every device, with a long password stored in a safe. Alert when it's used, and test it after every change (stop RADIUS, log in, start RADIUS).
+
+The rest of the setup supports that. Use pam_radius_auth as **sufficient**, keep the timeout short, and run a second RADIUS server and a second DC where the devices matter.
 
 :::practice
 Q: What must be true of /etc/pam.d/sshd for the break-glass account to work while RADIUS is down?
 A: pam_radius_auth must be **sufficient** (not required) and come before **common-auth**, so a failure falls through to the local password check.
-Q: Why alert when the break-glass account is used?
+Q: Why do you alert when the break-glass account is used?
 A: It bypasses the central policy and logging; every use should be an emergency someone knows about.
 :::
 
 `,
   troubleshootingIntro: `
 ### Follow the login from the NAS to the directory
-1. **What does the NAS say?** \`journalctl -u ssh\` on rtr01: "failed to respond" (no answer: unknown client, firewall, server down), "failed verification" (secret), or a plain "Failed password" after a reject.
-2. **What did the RADIUS server decide, and why?** \`tail /var/log/freeradius/radius.log\`: "Ignoring request … from unknown client" (source address), "invalid Message-Authenticator" (secret), ldap errors before "Login incorrect" (TLS, service account), "Login incorrect: [user]" without an error (policy), "Bind as user failed" (password or lockout).
-3. **Does it work without the NAS?** \`radtest USER PASSWORD localhost 0 testing123\` on the server.
-4. **Can the server reach and trust the DC?** \`ldapwhoami -x -H ldaps://dc01.ad.corp.lab -D … -W\` on the server: TLS errors appear as "Can't contact LDAP server (-1)".
-5. **Is the account healthy and in the group?** On the DC: Get-ADUser -Properties LockedOut,BadLogonCount,MemberOf; event 4740.
+A failed login passes through several machines, so we follow it in the order the request travels and ask one question at each stop:
+
+1. **What does the NAS say?** Run \`journalctl -u ssh\` on rtr01. "failed to respond" means no answer came (unknown client, firewall, server down). "failed verification" points at the secret. A plain "Failed password" comes after a reject.
+2. **What did the RADIUS server decide, and why?** Run \`tail /var/log/freeradius/radius.log\`. "Ignoring request … from unknown client" is about the source address. "invalid Message-Authenticator" is the secret. ldap errors before "Login incorrect" mean TLS or the service account. "Login incorrect: [user]" without an error is the policy. "Bind as user failed" is the password or a lockout.
+3. **Does it work without the NAS?** Run \`radtest USER PASSWORD localhost 0 testing123\` on the server.
+4. **Can the server reach and trust the DC?** Run \`ldapwhoami -x -H ldaps://dc01.ad.corp.lab -D … -W\` on the server. Remember that TLS errors appear as "Can't contact LDAP server (-1)".
+5. **Is the account healthy and in the group?** On the DC, run Get-ADUser -Properties LockedOut,BadLogonCount,MemberOf, and look for event 4740.
 
 :::practice
 Q: radtest on rad01 gets Access-Accept, but the same user's SSH login on rtr01 fails after a few seconds of waiting. Which part do you suspect?
 A: The **NAS side**: its client entry (source address), the firewall for UDP 1812, or the secret. The server, LDAP and policy work.
 Q: radius.log shows "Bind with CN=svc-radius,… failed: Can't contact LDAP server" and "Server said: … certificate verify failed". Is the svc-radius password wrong?
-A: **No**: the TLS handshake failed before any password was sent. rad01 does not trust the DC's certificate (CA missing).
+A: **No**: the TLS handshake failed before any password was sent. rad01 doesn't trust the DC's certificate (CA missing).
 :::
 
 ### Reading LDAP errors
-LDAP errors have a **name and number**, and AD adds a hex code with the detail:
-- **Operations error (1)**, 000004DC: no bind, anonymous search refused.
-- **Strong(er) authentication required (8)**, 00002028: simple bind without TLS while signing is required.
+Every LDAP error has a **name and number**, and AD adds a hex code with the detail. Here are the ones you'll meet most:
+- **Operations error (1)**, 000004DC: there was no bind, so the anonymous search was refused.
+- **Strong(er) authentication required (8)**, 00002028: a simple bind without TLS while signing is required.
 - **Invalid credentials (49)**, 80090308 … **data 52e / 775 / 533 / 532**: wrong password / locked out / disabled / expired.
-- **No such object (32)**: the base DN does not exist ("Matched DN" shows how far it got).
-- **Can't contact LDAP server (-1)**: TCP or TLS failed; read the additional info.
-- **Bad search filter (-7)**: brackets or syntax in the filter.
+- **No such object (32)**: the base DN doesn't exist ("Matched DN" shows how far it got).
+- **Can't contact LDAP server (-1)**: TCP or TLS failed, so read the additional info.
+- **Bad search filter (-7)**: there's a problem with the brackets or syntax in the filter.
 
 :::practice
 Q: Which data code in an AD bind error means the password is wrong?
 A: **52e**.
-Q: ldapsearch prints "No such object (32)" with Matched DN DC=ad,DC=corp,DC=lab. What is wrong?
-A: The **base DN** (or an OU in it) does not exist; the DC found only the domain root.
+Q: ldapsearch prints "No such object (32)" with Matched DN DC=ad,DC=corp,DC=lab. What's wrong?
+A: The **base DN** (or an OU in it) doesn't exist; the DC found only the domain root.
 :::
 
 `,
@@ -591,64 +621,64 @@ A: The **base DN** (or an OU in it) does not exist; the DC found only the domain
 // --- Primer -------------------------------------------------------------------------
 
 export const IDENTITY_PRIMER: Primer = {
-  oneLiner: 'A **directory** (here Active Directory) is the company\'s one list of people, passwords and groups. Applications read it with **LDAP**; network devices ask a **RADIUS** server, which reads it for them and answers "yes" or "no".',
+  oneLiner: 'A **directory** (here Active Directory) is the company\'s one list of people, passwords and groups. Applications read it with **LDAP**. Network devices ask a **RADIUS** server instead, which reads the directory for them and answers "yes" or "no".',
   analogy: `
-A large office building. Reception has the **staff directory** (Active Directory): every employee, their department, their badge. A department that wants to check someone does not keep its own list: it phones reception (**LDAP**). Reception only answers callers who say who they are (**bind**), and the canteen calls with its own staff number (**service account**), not the boss's. The line is private (**LDAPS**), and the canteen checks that it really is reception answering (**the certificate**).
+Picture a large office building. Reception has the **staff directory** (Active Directory): every employee, their department and their badge. A department that wants to check someone doesn't keep its own list. It phones reception (**LDAP**). Reception only answers callers who say who they are (**bind**), and the canteen calls with its own staff number (**service account**), not the boss's. The line is private (**LDAPS**), and the canteen checks that it really is reception answering (**the certificate**).
 
-The doors to the server rooms (**routers**, the **NAS**) do not phone reception themselves. They call the security desk (**RADIUS server**) with a code word they share (**shared secret**). Security looks the person up in the directory, checks the rule on the wall ("server rooms: network team only", the **group policy**) and says yes or no. Each door also has a key in a sealed box for when the security desk is unreachable (**break-glass account**).
+The doors to the server rooms (**routers**, the **NAS**) don't phone reception themselves. Instead they call the security desk (**RADIUS server**) and use a code word they share with it (**shared secret**). Security looks the person up in the directory, checks the rule on the wall ("server rooms: network team only", the **group policy**) and says yes or no. Each door also has a key in a sealed box for when the security desk can't be reached (**break-glass account**).
 
-Where it stops being accurate: RADIUS does not phone back with a voice but sends one small UDP packet; and the "code word" also scrambles the password on the way.`,
+Where does the picture stop being accurate? RADIUS doesn't phone back with a voice: it sends one small UDP packet. And the "code word" also scrambles the password on the way.`,
   ideas: [
     {
       title: 'Entries and DNs',
-      explain: 'The directory is a tree; each entry has a full path name (DN) and attributes.',
-      example: '`CN=Bob Keller,CN=Users,DC=ad,DC=corp,DC=lab` has `sAMAccountName: bob`, `mail: bob@corp.lab` and its groups in `memberOf`.',
+      explain: 'The directory is a tree. Each entry has a full path name (its DN) and a set of attributes.',
+      example: 'Take `CN=Bob Keller,CN=Users,DC=ad,DC=corp,DC=lab`. It has `sAMAccountName: bob`, `mail: bob@corp.lab`, and its groups in `memberOf`.',
     },
     {
       title: 'Bind, then search',
-      explain: 'A client logs in to the directory (bind) with a service account, then searches below a base with a filter. AD refuses searches without a bind.',
-      example: "On srv01: `ldapsearch -x -LLL -D 'CN=svc-ldap,OU=Service Accounts,DC=ad,DC=corp,DC=lab' -y /etc/phonebook/bind.pw '(sAMAccountName=bob)' mail` prints `mail: bob@corp.lab`.",
+      explain: 'A client first logs in to the directory (bind) with a service account. Then it searches below a base with a filter. AD refuses searches without a bind.',
+      example: "Here's how it looks on srv01: `ldapsearch -x -LLL -D 'CN=svc-ldap,OU=Service Accounts,DC=ad,DC=corp,DC=lab' -y /etc/phonebook/bind.pw '(sAMAccountName=bob)' mail` prints `mail: bob@corp.lab`.",
     },
     {
       title: 'LDAPS and trust',
       explain: 'Binds send passwords, so they go over TLS (ldaps:// on 636). The client checks the DC\'s certificate against the CAs it trusts.',
-      example: 'If rad01 lacks the Corp Lab root, its ldap module logs "Can\'t contact LDAP server" and "certificate verify failed (unable to get local issuer certificate)".',
+      example: 'Say rad01 lacks the Corp Lab root. Then its ldap module logs "Can\'t contact LDAP server" and "certificate verify failed (unable to get local issuer certificate)".',
     },
     {
       title: 'RADIUS: NAS, server, secret',
-      explain: 'The device (NAS) sends one Access-Request over UDP 1812 to the RADIUS server; both know a shared secret, and the server answers only clients it knows by address.',
-      example: 'On rad01: `radtest alice \'Office-Corp-2026\' localhost 0 testing123` prints "Received Access-Accept".',
+      explain: 'The device (the NAS) sends one Access-Request over UDP 1812 to the RADIUS server. Both of them know a shared secret, and the server answers only clients it knows by address.',
+      example: 'On rad01, `radtest alice \'Office-Corp-2026\' localhost 0 testing123` prints "Received Access-Accept".',
     },
     {
       title: 'Authentication is not authorisation',
-      explain: 'A right password proves who you are; a policy decides whether you may log in here (in the lab: member of Network-Admins).',
-      example: 'dana\'s password is right, but radtest dana gets Access-Reject with Reply-Message "Not a member of Network-Admins".',
+      explain: 'A right password proves who you are. A separate policy decides whether you may log in here (in the lab: you must be a member of Network-Admins).',
+      example: 'dana\'s password is right, but radtest dana still gets Access-Reject, with Reply-Message "Not a member of Network-Admins".',
     },
   ],
   walkthrough: {
-    title: 'alice logs in to rtr01 with her AD password',
+    title: 'What happens when alice logs in to rtr01 with her AD password',
     steps: [
-      { label: 'SSH', detail: 'alice runs ssh alice@rtr01.corp.lab on ws01 and types her AD password. sshd on rtr01 asks PAM; the first auth line is pam_radius_auth.' },
-      { label: 'Access-Request', detail: 'pam_radius_auth sends a UDP packet from 10.0.20.1 to rad01 (10.0.20.65) port 1812: User-Name alice, the password hidden with the shared secret.' },
-      { label: 'Known client?', detail: 'FreeRADIUS finds client rtr01 (ipaddr = 10.0.20.1) in clients.conf and decrypts the password with its secret.' },
-      { label: 'Look her up', detail: 'The ldap module opens LDAPS to dc01.ad.corp.lab, checks the certificate, binds as svc-radius and searches (sAMAccountName=alice): her DN and memberOf.' },
-      { label: 'Policy', detail: 'The authorize file: LDAP-Group == "Network-Admins" matches (alice is a member).' },
-      { label: 'Check the password', detail: 'The ldap module binds as CN=Alice Martin,CN=Users,… with her password: AD says yes.' },
-      { label: 'Accept', detail: 'rad01 sends Access-Accept and logs "Login OK: [alice] (from client rtr01 port 0 cli 10.0.10.25)"; pam_radius_auth verifies the reply and alice gets her shell.' },
+      { label: 'SSH', detail: 'alice runs ssh alice@rtr01.corp.lab on ws01 and types her AD password. sshd on rtr01 asks PAM, and the first auth line there is pam_radius_auth.' },
+      { label: 'Access-Request', detail: 'pam_radius_auth sends a UDP packet from 10.0.20.1 to rad01 (10.0.20.65) on port 1812. It carries User-Name alice and the password, hidden with the shared secret.' },
+      { label: 'A known client?', detail: 'FreeRADIUS finds the client rtr01 (ipaddr = 10.0.20.1) in clients.conf, and it decrypts the password with that client\'s secret.' },
+      { label: 'Look her up', detail: 'The ldap module opens LDAPS to dc01.ad.corp.lab, checks the certificate, binds as svc-radius and searches (sAMAccountName=alice). That gives it her DN and memberOf.' },
+      { label: 'Policy', detail: 'Next comes the authorize file: LDAP-Group == "Network-Admins" matches, because alice is a member.' },
+      { label: 'Check the password', detail: 'Only now does the ldap module bind as CN=Alice Martin,CN=Users,… with her password, and AD says yes.' },
+      { label: 'Accept', detail: 'rad01 sends Access-Accept and logs "Login OK: [alice] (from client rtr01 port 0 cli 10.0.10.25)". pam_radius_auth verifies the reply, and alice gets her shell.' },
     ],
   },
   misconceptions: [
-    { myth: 'The directory is readable by everyone, so applications do not need to log in.', truth: 'Active Directory answers only the rootDSE without a bind. Applications bind as a read-only service account.' },
-    { myth: 'If LDAPS fails, switching to ldap:// or TLS_REQCERT never is a fine fix.', truth: 'That sends passwords in clear text or to anyone pretending to be the DC, and a DC that requires signing refuses it anyway. Install the CA instead.' },
-    { myth: '"Permission denied" on the router means the user typed the wrong password.', truth: 'It can be the group policy, a wrong secret, an unknown client, a certificate problem on the RADIUS server or a locked account. radius.log says which.' },
-    { myth: 'A reload applies every FreeRADIUS change.', truth: 'clients.conf is read only at start: a new or changed NAS needs a restart.' },
-    { myth: 'With central logins, local accounts on devices should all be removed.', truth: 'Keep one local break-glass account (and pam_radius_auth "sufficient"), or a RADIUS outage locks everyone out of the network.' },
+    { myth: 'The directory is readable by everyone, so applications don\'t need to log in to it.', truth: 'Without a bind, Active Directory answers only the rootDSE. That\'s why applications bind as a read-only service account.' },
+    { myth: 'If LDAPS fails, switching to ldap:// or to TLS_REQCERT never is a fine fix.', truth: 'That sends passwords in clear text, or to anyone pretending to be the DC, and a DC that requires signing refuses it anyway. Install the CA instead.' },
+    { myth: '"Permission denied" on the router means the user typed the wrong password.', truth: 'It can also be the group policy, a wrong secret, an unknown client, a certificate problem on the RADIUS server or a locked account. radius.log tells you which.' },
+    { myth: 'A reload applies every FreeRADIUS change.', truth: 'clients.conf is read only at start, so a new or changed NAS needs a restart.' },
+    { myth: 'With central logins, you should remove all the local accounts on devices.', truth: 'Keep one local break-glass account (and pam_radius_auth "sufficient"). Otherwise a RADIUS outage locks everyone out of the network.' },
   ],
   checks: [
-    { q: 'Which ports do LDAPS and RADIUS authentication use?', a: 'TCP 636 for LDAPS; UDP 1812 for RADIUS authentication.' },
-    { q: 'What does "data 775" in an AD bind error mean?', a: 'The account is locked out.' },
-    { q: 'How does a RADIUS server decide whether a request comes from a known NAS?', a: 'By the source IP address of the packet, matched against the client entries in clients.conf.' },
-    { q: 'Where does FreeRADIUS write why it rejected a login?', a: '/var/log/freeradius/radius.log ("Login incorrect" with the reason, and ldap errors before it).' },
+    { q: 'Which ports do LDAPS and RADIUS authentication use?', a: 'TCP 636 for LDAPS, and UDP 1812 for RADIUS authentication.' },
+    { q: 'What does "data 775" in an AD bind error mean?', a: 'It means the account is locked out.' },
+    { q: 'How does a RADIUS server decide whether a request comes from a known NAS?', a: 'By the source IP address of the packet, which it matches against the client entries in clients.conf.' },
+    { q: 'Where does FreeRADIUS write down why it rejected a login?', a: 'In /var/log/freeradius/radius.log ("Login incorrect" with the reason, and any ldap errors before it).' },
   ],
 };
 

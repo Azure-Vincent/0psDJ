@@ -143,93 +143,102 @@ export const NTP_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Time synchronisation (NTP)',
   level: 'intermediate',
-  summary: 'How NTP clients and servers keep clocks right (strata, offset and delay, step and slew), how chrony and systemd-timesyncd are configured and checked, and how to find which link of the time chain broke.',
+  summary: 'How NTP clients and servers keep clocks right (strata, offset and delay, step and slew), how you configure and check chrony and systemd-timesyncd, and how you find which link of the time chain broke.',
   concepts: ['ntp.sync', 'fw.path', 'svc.systemd', 'ad.kerberos'],
 
   what: `
 
-**NTP** (Network Time Protocol) keeps computer clocks correct. A clock drifts a few milliseconds to a few seconds per day, often worse in virtual machines; NTP clients correct it gently. The exchange is UDP on port 123, so it needs a route and open firewalls like any other service.
+**NTP** (Network Time Protocol) is what keeps computer clocks correct. Why do they need help? Because a clock drifts, anywhere from a few milliseconds to a few seconds per day, and often worse in virtual machines. NTP clients notice the error and correct it gently. The exchange runs over UDP on port 123, so like any other service it needs a route and open firewalls.
 
 ### Problems it solves
-- **Authentication works.** [Kerberos](#/lesson/kerberos/what) (and Active Directory logons) refuse clocks more than 5 minutes apart.
-- **Certificates validate.** [TLS](#/lesson/tls/what) certificates are valid between two dates: a clock in the past makes new ones "not yet valid"; one in the future makes valid ones "expired".
-- **Logs line up.** Following one request across machines needs matching timestamps.
-- **Scheduled work and replication behave.** Cron, backups, caches, databases and directory replication assume time moves forward together everywhere.
+A wrong clock breaks more than you might expect:
+- **Authentication works.** [Kerberos](#/lesson/kerberos/what) (and Active Directory logons) refuse clocks that are more than 5 minutes apart.
+- **Certificates validate.** [TLS](#/lesson/tls/what) certificates are valid between two dates. So a clock in the past makes new certificates "not yet valid", and a clock in the future makes valid ones "expired".
+- **Logs line up.** When you follow one request across several machines, you need their timestamps to match.
+- **Scheduled work and replication behave.** Cron, backups, caches, databases and directory replication all assume that time moves forward together everywhere.
 
 ### The pieces
-- **Time servers** in **strata**: stratum 1 has a reference clock (GPS, atomic), a server that follows it is stratum 2, and so on. In the lab, ext01 is stratum 1, rtr01 stratum 2, the clients stratum 3.
-- **Clients**: \`systemd-timesyncd\` (simple client, Debian/Ubuntu default), \`chronyd\` (client and server, RHEL default), Windows Time (W32Time).
+There are two kinds of player:
+- **Time servers**, arranged in **strata**. Stratum 1 has a reference clock (GPS, atomic). A server that follows it is stratum 2, and so on down. In the lab, ext01 is stratum 1, rtr01 is stratum 2, and the clients are stratum 3.
+- **Clients**: \`systemd-timesyncd\` (a simple client, the Debian/Ubuntu default), \`chronyd\` (client and server, the RHEL default), and Windows Time (W32Time).
 
 > Lab: **ext01** (203.0.113.80) is the provider's stratum-1 server, **rtr01** (chrony 4.3) serves the office, server and VLAN 30 networks, and every Debian machine runs systemd-timesyncd with \`NTP=rtr01.corp.lab\`. Simulated: real NTP request/reply datagrams through routing, firewalls and NAT; chrony.conf (\`server\`, \`allow\`/\`deny\`, \`local stratum\`, \`refclock\`, \`makestep\`); chronyd as client and server (selection, leap/stratum in replies, silent drops, "Can't synchronise"); timesyncd (servers in order, timeouts, rejecting unsynchronized servers); \`chronyc\` and \`timedatectl timesync-status\`; Kerberos depending on the result. Simplified: one sample per poll (no filtering, frequency estimation or falseticker detection), corrections applied at once (except a large error without makestep), and daemons poll at start and "a few minutes later" (before a check and after reboots) rather than on a timer.
 
 :::practice
 Q: rtr01 follows ext01, which has a GPS clock. Which strata do ext01, rtr01 and the office clients have?
-A: ext01 is stratum **1**, rtr01 stratum **2**, the clients stratum **3**.
+A: ext01 is stratum **1**, rtr01 is stratum **2**, and the clients are stratum **3**.
 Q: Which NTP program is the Debian and Ubuntu default client, and which program does RHEL use?
-A: **systemd-timesyncd** on Debian/Ubuntu; **chronyd** on RHEL (it can also serve time to others).
+A: **systemd-timesyncd** on Debian/Ubuntu, and **chronyd** on RHEL (chronyd can also serve time to others).
 :::
 `,
 
   internals: `
 ### 1. One exchange: offset and delay
-The client sends a request stamped with its transmit time **T1**. The server notes when it received it (**T2**) and when it answered (**T3**); the client notes when the reply arrived (**T4**).
-- Round-trip **delay** = (T4 − T1) − (T3 − T2): the time on the network.
-- Clock **offset** = ((T2 − T1) + (T3 − T4)) / 2: how far the client is from the server, **assuming the path is symmetric**. An asymmetric path (a slow uplink, a queue in one direction) shows up as an offset error of up to half the asymmetry.
+Let's follow a single request and reply, because everything else builds on it. The client sends a request stamped with its transmit time, **T1**. The server notes when it received the request (**T2**) and when it answered (**T3**). Finally the client notes when the reply arrived (**T4**). From those four timestamps the client works out two numbers:
+- Round-trip **delay** = (T4 − T1) − (T3 − T2). That's the time spent on the network: the whole round trip minus the time the server spent holding the request.
+- Clock **offset** = ((T2 − T1) + (T3 − T4)) / 2. That's how far the client is from the server, **assuming the path is symmetric**. If the path is asymmetric (a slow uplink, a queue in one direction), the difference shows up as an offset error of up to half the asymmetry.
 
 :::practice
 Q: A client sends at T1 = 10.000 s (its clock). The server receives at T2 = 10.120 and answers at T3 = 10.121 (server clock). The reply arrives at T4 = 10.041 (client clock). Work out the delay and the offset.
-A: Delay = (T4 − T1) − (T3 − T2) = 0.041 − 0.001 = **0.040 s**. Offset = ((T2 − T1) + (T3 − T4)) / 2 = (0.120 + 0.080) / 2 = **+0.100 s**: the client is 100 ms behind the server.
+A: Delay = (T4 − T1) − (T3 − T2) = 0.041 − 0.001 = **0.040 s**. Offset = ((T2 − T1) + (T3 − T4)) / 2 = (0.120 + 0.080) / 2 = **+0.100 s**. So the client is 100 ms behind the server.
 Q: Why can an asymmetric path (fast download, slow upload) make the calculated offset wrong?
-A: The formula assumes the request and the reply take the **same time**. If one direction is slower, the difference shows up as an offset error of up to half the asymmetry.
+A: The formula assumes the request and the reply take the **same time**. If one direction is slower, that difference shows up as an offset error of up to half the asymmetry.
 :::
 
 ### 2. Strata and the reference chain
-Each reply carries the server's **stratum**, its **reference ID** (the IPv4 address of its own source, or a name like \`GPS\` / \`LOCL\`), root delay/dispersion (the accumulated uncertainty) and a **leap indicator**. Leap indicator 3 ("alarm") with stratum 16 means **"I am not synchronized, do not use my time"**: a well-behaved client ignores such a server. That is why a time server that lost its upstream breaks all its clients *without* any timeout: they get answers, just useless ones.
+A reply carries more than the time. It also includes the server's **stratum**, its **reference ID** (the IPv4 address of its own source, or a name like \`GPS\` / \`LOCL\`), the root delay/dispersion (the accumulated uncertainty along the chain) and a **leap indicator**.
+
+One combination matters a lot: leap indicator 3 ("alarm") with stratum 16. It means **"I am not synchronized, do not use my time"**, and a well-behaved client ignores such a server. That's why a time server that has lost its upstream breaks all its clients *without* any timeout. They still get answers, they're just useless ones.
 
 :::practice
 Q: A server follows a stratum-2 server. Which stratum does it announce to its own clients?
-A: **Stratum 3**: one level further from the reference clock.
+A: **Stratum 3**, one level further from the reference clock.
 Q: All clients of a time server get replies, yet none of them is synchronized and nothing times out. What do the replies probably say?
-A: Leap indicator 3 with **stratum 16**: "I am not synchronized". The server lost its own upstream, and clients correctly ignore its time.
+A: Leap indicator 3 with **stratum 16**: "I am not synchronized". The server has lost its own upstream, and the clients are right to ignore its time.
 :::
 
 ### 3. Step or slew
-A client can correct its clock in two ways:
-- **Step**: jump to the right time at once. Fast, but time can go backwards (logs, timers, databases notice).
-- **Slew**: make the clock run slightly fast or slow until the error is gone (chronyd: at most 83 ms per second). Smooth, but a 10-minute error takes hours.
+Once a client knows its error, how does it fix it? There are two ways:
+- **Step**: jump to the right time at once. It's fast, but time can go backwards, and logs, timers and databases notice that.
+- **Slew**: make the clock run slightly fast or slow until the error is gone (chronyd slews at most 83 ms per second). It's smooth, but a 10-minute error takes hours to remove.
 
-chrony's \`makestep 1 3\` (Debian default) steps when the error is above 1 s, but only during the first 3 updates (normally at boot); later it only slews. systemd-timesyncd steps large errors and slews small ones.
+chrony's \`makestep 1 3\` (the Debian default) combines the two. It steps when the error is above 1 s, but only during the first 3 updates (normally at boot). After that it only slews. systemd-timesyncd works differently: it steps large errors and slews small ones.
 
 :::practice
 Q: A server running chronyd with \`makestep 1 3\` has been up for a week and is suddenly 30 seconds off. Will chronyd step the clock?
-A: **No.** makestep only allows steps during the first 3 updates (normally at boot). Now it slews at up to 83 ms per second, so about 6 minutes to fix 30 s.
+A: **No.** makestep only allows steps during the first 3 updates (normally at boot). So now it slews at up to 83 ms per second, which takes about 6 minutes to fix 30 s.
 Q: Why might a database administrator prefer slewing over stepping?
-A: A step can make time go **backwards**, which can confuse transactions, logs and timers; slewing never jumps.
+A: A step can make time go **backwards**, and that can confuse transactions, logs and timers. Slewing never jumps.
 :::
 
 ### 4. Who may get time: chrony's allow list
-chronyd serves **nobody** until a configuration line \`allow SUBNET\` (or \`allow all\`) exists; it then listens on UDP 123. Requests from addresses not covered are **dropped without a reply** (an error reply could be abused for reflection attacks). From the client this looks exactly like a firewall drop; on the server \`chronyc clients\` counts them in the Drop column, which is how you tell the two apart.
+By default, chronyd serves **nobody**. Only once a configuration line \`allow SUBNET\` (or \`allow all\`) exists does it listen on UDP 123. Requests from addresses the allow lines don't cover are **dropped without a reply**. Why not send an error back? Because an error reply could be abused for reflection attacks.
+
+The catch is that, from the client, this looks exactly like a firewall drop. The difference shows only on the server: \`chronyc clients\` counts these requests in the Drop column, and that's how you tell the two apart.
 
 :::practice
 Q: chrony.conf has \`allow 10.0.10.0/24\`. A client 10.0.20.15 asks for time. What does it get, and where can you see it?
-A: **Nothing**: chronyd drops the request silently. \`chronyc clients\` on the server shows the request counted in the **Drop** column.
+A: **Nothing**, because chronyd drops the request silently. \`chronyc clients\` on the server shows the request counted in the **Drop** column.
 Q: From the client, how do a firewall drop and a chrony allow-list drop look different?
-A: They look **identical** (a timeout). Only the server can tell: requests that reach chronyd appear in \`chronyc clients\`; requests dropped by the firewall never do.
+A: They look **identical** from the client (a timeout). Only the server can tell them apart: requests that reach chronyd appear in \`chronyc clients\`, and requests dropped by the firewall never do.
 :::
 
 ### 5. When the server has no good time
-- \`chronyc tracking\` → "Leap status : Not synchronised", Reference ID 00000000, and the journal says "Can't synchronise: no selectable sources".
-- Clients receive replies with leap 3 / stratum 16 and stay "System clock synchronized: no"; systemd-timesyncd logs this only at debug level.
-- **\`local stratum 10\`** makes chronyd serve its own clock when it has no source. That hides the alarm and lets every client follow a clock nobody corrects: use it only for isolated networks that are designed to have no external time.
+What does it look like when the time server itself has nothing good to give? You'll see it in three places:
+- On the server, \`chronyc tracking\` → "Leap status : Not synchronised", Reference ID 00000000, and the journal says "Can't synchronise: no selectable sources".
+- The clients receive replies with leap 3 / stratum 16 and stay at "System clock synchronized: no". systemd-timesyncd logs this only at debug level, so it's easy to miss.
+- **\`local stratum 10\`** makes chronyd serve its own clock when it has no source. That hides the alarm and lets every client follow a clock that nobody corrects. Use it only for isolated networks that are designed to have no external time.
 
 :::practice
 Q: \`chronyc tracking\` on the time server shows Reference ID 00000000 and "Not synchronised". Which command shows why its sources are not usable?
-A: \`chronyc sources\` (and the journal: "Can't synchronise: no selectable sources").
+A: \`chronyc sources\` (and the journal, which says "Can't synchronise: no selectable sources").
 Q: Why is \`local stratum 10\` dangerous on a normal office time server?
-A: When it loses its sources it serves its **own uncorrected clock** as if it were good, so every client follows a drifting clock without any alarm.
+A: When it loses its sources, it serves its **own uncorrected clock** as if it were good, so every client follows a drifting clock without any alarm.
 :::
 
 ### 6. Failure signatures at a glance
+Each failure looks a little different from the client's side. Here's what each one tells you, and where to go next:
+
 | What the client sees | Where to look |
 |---|---|
 | "Timed out waiting for reply" | server firewall (requests not seen by chronyd) or chrony allow list (chronyc clients: Drop) |
@@ -239,13 +248,13 @@ A: When it loses its sources it serves its **own uncorrected clock** as if it we
 
 :::practice
 Q: A client's NTP requests to a server get ICMP port unreachable. What do you check on the server?
-A: Whether **chronyd is running**: \`systemctl status chrony\`. Nothing listens on UDP 123.
+A: Whether **chronyd is running**: \`systemctl status chrony\`. ICMP port unreachable means nothing listens on UDP 123.
 Q: \`timedatectl\` shows "System clock synchronized: no" and "NTP service: inactive". Fix?
-A: NTP is switched off on the client: \`timedatectl set-ntp true\`.
+A: NTP is switched off on the client, so you turn it on with \`timedatectl set-ntp true\`.
 :::
 
 ### 7. Windows and Active Directory
-Domain members synchronize from a domain controller (NT5DS hierarchy) and the **PDC emulator** follows external servers; Kerberos in AD has the same 5-minute tolerance. The commands are \`w32tm /query /status\`, \`/query /source\` and \`/resync\`. (W32Time is not simulated in the lab.)
+In a Windows domain, the chain follows the domain. Domain members synchronize from a domain controller (the NT5DS hierarchy), and the **PDC emulator** is the one that follows external servers. Kerberos in AD has the same 5-minute tolerance. The commands you'll use are \`w32tm /query /status\`, \`/query /source\` and \`/resync\`. (W32Time is not simulated in the lab.)
 
 :::practice
 Q: Which Windows command shows where a machine currently gets its time from?
@@ -303,11 +312,11 @@ A: A **domain controller** (the NT5DS domain hierarchy), never an Internet serve
   ],
 
   configIntro: `
-Two files matter, one per role:
-- **The server's \`chrony.conf\`**: where it gets time (\`server\`/\`pool\`), who may use it (\`allow\`), how it corrects itself (\`makestep\`), and what it does without a source (\`local stratum\`, normally absent).
-- **Each client's \`timesyncd.conf\`** (or chrony.conf with a \`server\` line): which server(s) to ask.
+There are two files that matter, one for each role:
+- **The server's \`chrony.conf\`**: it says where the server gets time (\`server\`/\`pool\`), who may use it (\`allow\`), how it corrects itself (\`makestep\`), and what it does without a source (\`local stratum\`, which is normally absent).
+- **Each client's \`timesyncd.conf\`** (or a chrony.conf with a \`server\` line): it says which server(s) to ask.
 
-Plus the firewall on the server (UDP 123 in) and the path between them.
+On top of those, you need the firewall on the server to let UDP 123 in, and a working path between the two.
 `,
 
   configFiles: [
@@ -334,12 +343,13 @@ Plus the firewall on the server (UDP 123 in) and the path between them.
 
   operateIntro: `
 ### Before you change time settings
-- Never fix a skew error by setting the time by hand on the client or by raising Kerberos' clockskew: find out why NTP is not working.
-- Change the server carefully: every client follows it. After editing chrony.conf, restart chrony and check \`systemctl status chrony\` and \`chronyc tracking\` immediately.
+Two rules will save you from most time problems:
+- Never fix a skew error by setting the time by hand on the client, or by raising Kerberos' clockskew. Either one hides the symptom. Find out why NTP isn't working instead.
+- Change the server carefully, because every client follows it. After you edit chrony.conf, restart chrony and check \`systemctl status chrony\` and \`chronyc tracking\` straight away.
 
 :::practice
 Q: A user's laptop fails Kerberos with "Clock skew too great". Why not just set its clock by hand?
-A: It hides the cause: the clock drifts away again because **NTP is not working** on that machine. Fix time synchronisation instead.
+A: It hides the cause. The clock drifts away again, because **NTP is not working** on that machine. Fix time synchronisation instead.
 Q: You edited chrony.conf on the office time server. What do you check immediately after restarting chrony?
 A: \`systemctl status chrony\` (did it start?) and \`chronyc tracking\` (is it synchronized?), because every client follows this server.
 :::
@@ -347,20 +357,20 @@ A: \`systemctl status chrony\` (did it start?) and \`chronyc tracking\` (is it s
 `,
   troubleshootingIntro: `
 ### Follow the time chain
-Time flows down a chain: the reference clock, the upstream server, your local time server, then each client. A client can only be right if every link above it works. Start at the client that is wrong and walk up the chain.
+Think of time as flowing down a chain: the reference clock, then the upstream server, then your local time server, then each client. A client can only be right if every link above it works. So you start at the client that is wrong and walk up the chain, one link at a time:
 
-1. **The client.** \`timedatectl\` shows whether the clock is synchronized and whether the NTP service is active. \`timedatectl timesync-status\` shows which server it uses and the last result; \`journalctl -u systemd-timesyncd\` shows its log.
-2. **The path.** Do the client's requests reach the server? Run \`tcpdump -n udp port 123\` on the server. Does the server's firewall accept them (\`nft list ruleset\`)?
-3. **The server.** Is chronyd running (\`systemctl status chrony\`)? Does it agree to serve this client (\`chronyc clients\` lists who asked; an \`allow\` line must cover the client's network)? Is it synchronized itself (\`chronyc tracking\`, \`chronyc sources\`)?
-4. **Upstream.** Can the server reach its own time sources? Look at the Reach column in \`chronyc sources\`, and for "Can't synchronise" in its log.
+1. **The client.** \`timedatectl\` shows whether the clock is synchronized and whether the NTP service is active. \`timedatectl timesync-status\` shows which server it uses and the last result, and \`journalctl -u systemd-timesyncd\` shows its log.
+2. **The path.** Do the client's requests reach the server? Run \`tcpdump -n udp port 123\` on the server to find out. Then ask: does the server's firewall accept them (\`nft list ruleset\`)?
+3. **The server.** Is chronyd running (\`systemctl status chrony\`)? Does it agree to serve this client? (\`chronyc clients\` lists who asked, and an \`allow\` line must cover the client's network.) Is it synchronized itself (\`chronyc tracking\`, \`chronyc sources\`)?
+4. **Upstream.** Can the server reach its own time sources? Look at the Reach column in \`chronyc sources\`, and look for "Can't synchronise" in its log.
 
-How to read the result: a **timeout** (no answer at all) points to steps 2 and 3. **Replies that say "not synchronized"** mean the path works but the server has no good time to give, which points to step 4.
+How do you read the result? A **timeout** (no answer at all) points you to steps 2 and 3. **Replies that say "not synchronized"** mean the path works, but the server has no good time to give, and that points you to step 4.
 
 :::practice
 Q: \`timedatectl timesync-status\` on a client shows replies from rtr01 with "Leap: not synchronized". Which link of the chain do you check?
-A: The **upstream** of rtr01 (step 4): the path to rtr01 works, but rtr01 has no good time itself. Check \`chronyc sources\` on rtr01.
+A: The **upstream** of rtr01 (step 4). The path to rtr01 works, but rtr01 has no good time itself, so you check \`chronyc sources\` on rtr01.
 Q: A client gets no answer at all from its time server. tcpdump on the server shows the requests arriving. What are the two remaining candidates?
-A: The server's **firewall** dropping them before chronyd, or chronyd's **allow list** not covering the client (visible in \`chronyc clients\`).
+A: Either the server's **firewall** is dropping them before they reach chronyd, or chronyd's **allow list** doesn't cover the client (you'd see that in \`chronyc clients\`).
 :::
 
 `,
@@ -393,53 +403,53 @@ A: The server's **firewall** dropping them before chronyd, or chronyd's **allow 
 // --- Primer -------------------------------------------------------------------------
 
 export const NTP_PRIMER: Primer = {
-  oneLiner: 'Every computer\'s clock drifts. **NTP** clients regularly ask a **time server** what time it is (UDP port 123) and correct their clock; time servers in turn follow better servers, up to a reference clock. If any link of that chain breaks, the machines below it drift apart quietly, until Kerberos, TLS or your logs notice.',
+  oneLiner: 'Every computer\'s clock drifts. So **NTP** clients regularly ask a **time server** what time it is (over UDP port 123) and correct their clock. Time servers in turn follow better servers, all the way up to a reference clock. If any link of that chain breaks, the machines below it drift apart quietly, until Kerberos, TLS or your logs notice.',
   analogy: `
-Think of a railway network setting its station clocks. The national observatory (stratum 1) has the exact time; the main stations (stratum 2) phone the observatory, and the small stations (stratum 3) phone their main station.
+Think of a railway network setting its station clocks. The national observatory (stratum 1) has the exact time. The main stations (stratum 2) phone the observatory, and the small stations (stratum 3) phone their main station.
 
-If the line to the main station is cut, the small stations' calls go unanswered (**timeout**). If the main station has lost its own line to the observatory, it still picks up the phone but says "I'm not sure of the time myself" (**not synchronized**): the small stations must not copy it. Either way, nobody notices for days, until two trains are scheduled for the same platform.`,
+Now, what happens when something breaks? If the line to the main station is cut, the small stations' calls go unanswered (**timeout**). If the main station has lost its own line to the observatory, it still picks up the phone, but it says "I'm not sure of the time myself" (**not synchronized**), and the small stations must not copy it. Either way, nobody notices for days, until two trains are scheduled for the same platform.`,
   ideas: [
     {
       title: 'Strata: time flows down a chain',
-      explain: 'A reference clock (GPS) is stratum 0, the server attached to it stratum 1, a server following that stratum 2, and so on. Each machine is only as good as its chain.',
-      example: 'ext01 (GPS) is stratum 1, rtr01 follows it as stratum 2, ws01 follows rtr01. `chronyc tracking` on rtr01 shows "Reference ID : CB007150 (203.0.113.80)", "Stratum : 2".',
+      explain: 'A reference clock (GPS) is stratum 0. The server attached to it is stratum 1, a server following that one is stratum 2, and so on. That means each machine is only as good as its chain.',
+      example: 'In the lab, ext01 (GPS) is stratum 1, rtr01 follows it as stratum 2, and ws01 follows rtr01. You can see this with `chronyc tracking` on rtr01, which shows "Reference ID : CB007150 (203.0.113.80)" and "Stratum : 2".',
     },
     {
       title: '"Synchronized" is the thing to check',
-      explain: '`timedatectl` tells you whether the clock is being corrected by NTP. "NTP service: active" only means the client runs; "System clock synchronized: yes" means it actually gets good time.',
-      example: 'After rtr01\'s firewall stopped allowing UDP 123, ws01 showed "NTP service: active" but "synchronized: no", and its log said "Timed out waiting for reply from 10.0.10.1:123".',
+      explain: '`timedatectl` tells you whether the clock is being corrected by NTP. Read it carefully: "NTP service: active" only means the client is running, while "System clock synchronized: yes" means it actually gets good time.',
+      example: 'After rtr01\'s firewall stopped allowing UDP 123, ws01 showed "NTP service: active" but "synchronized: no". Its log said why: "Timed out waiting for reply from 10.0.10.1:123".',
     },
     {
       title: 'Timeout or "not synchronized" tells you where to look',
-      explain: 'No reply means the request is blocked or ignored on the way or at the server. A reply that says "not synchronized" (leap 3, stratum 16) means the server works but has no good time itself.',
-      example: '`timedatectl timesync-status` on ws01 showing "Leap: not synchronized", "Stratum: 16" sends you to rtr01\'s upstream (`chronyc sources`: "^? 203.0.113.8 … Reach 0").',
+      explain: 'No reply means the request is blocked or ignored, either on the way or at the server. A reply that says "not synchronized" (leap 3, stratum 16) means the server works, but it has no good time itself.',
+      example: 'Say `timedatectl timesync-status` on ws01 shows "Leap: not synchronized", "Stratum: 16". That sends you to rtr01\'s upstream, where `chronyc sources` shows "^? 203.0.113.8 … Reach 0".',
     },
     {
       title: 'A time server chooses whom it serves',
-      explain: 'chrony serves only the networks in its `allow` lines and silently ignores everyone else. That looks exactly like a firewall drop from the client.',
-      example: 'Removing `allow 10.0.30.0/24` from rtr01 made only VLAN 30 drift. `chronyc clients` on rtr01 listed 10.0.30.25 with NTP 0 and a growing Drop count.',
+      explain: 'chrony serves only the networks in its `allow` lines, and it silently ignores everyone else. From the client, that looks exactly like a firewall drop.',
+      example: 'Removing `allow 10.0.30.0/24` from rtr01 made only VLAN 30 drift. On rtr01, `chronyc clients` listed 10.0.30.25 with NTP 0 and a growing Drop count.',
     },
   ],
   walkthrough: {
     title: 'Checking the time chain from a client to the reference',
     steps: [
-      { label: 'Client status', detail: '`timedatectl` on ws01: "System clock synchronized: yes", "NTP service: active".' },
-      { label: 'What the server said', detail: '`timedatectl timesync-status`: Server 10.0.10.1 (rtr01.corp.lab), Leap normal, Stratum 2, a small Offset.' },
-      { label: 'The server itself', detail: '`chronyc tracking` on rtr01: Reference 203.0.113.80, Stratum 2, "Leap status : Normal".' },
-      { label: 'Its upstream', detail: '`chronyc sources`: "^* 203.0.113.80 … 377": selected, every recent poll answered.' },
-      { label: 'Its clients', detail: '`chronyc clients`: every internal network listed with NTP requests answered and no drops.' },
+      { label: 'Client status', detail: 'Start with `timedatectl` on ws01. You want "System clock synchronized: yes" and "NTP service: active".' },
+      { label: 'What the server said', detail: '`timedatectl timesync-status` shows the last reply: Server 10.0.10.1 (rtr01.corp.lab), Leap normal, Stratum 2, a small Offset.' },
+      { label: 'The server itself', detail: 'Move up to rtr01 and run `chronyc tracking`: Reference 203.0.113.80, Stratum 2, "Leap status : Normal".' },
+      { label: 'Its upstream', detail: '`chronyc sources` shows "^* 203.0.113.80 … 377": the source is selected, and every recent poll was answered.' },
+      { label: 'Its clients', detail: '`chronyc clients` lists every internal network, with NTP requests answered and no drops.' },
     ],
   },
   misconceptions: [
-    { myth: 'If the clock looks right, NTP is fine.', truth: 'A clock drifts slowly: it looks right for days after synchronization stops. Check "System clock synchronized", not the clock.' },
-    { myth: 'Setting the time by hand fixes a skew problem.', truth: 'Only until it drifts again. Find out why NTP is not working (client, path, server, upstream).' },
-    { myth: 'No error in the client\'s log means the time server is healthy.', truth: 'A server that lost its own upstream still answers, saying "not synchronized"; simple clients ignore that silently.' },
+    { myth: 'If the clock looks right, NTP is fine.', truth: 'A clock drifts slowly, so it looks right for days after synchronization stops. Check "System clock synchronized", not the clock itself.' },
+    { myth: 'Setting the time by hand fixes a skew problem.', truth: 'Only until it drifts again. Find out why NTP is not working, by checking the client, the path, the server and the upstream.' },
+    { myth: 'No error in the client\'s log means the time server is healthy.', truth: 'A server that has lost its own upstream still answers, saying "not synchronized", and simple clients ignore that silently.' },
   ],
   checks: [
-    { q: 'Which UDP port must the time server accept from its clients?', a: '123.' },
-    { q: 'A client shows "NTP service: active" but "System clock synchronized: no" and logs timeouts. Name two possible causes on the server side.', a: 'A firewall dropping UDP 123, or chrony not allowing the client\'s network (no allow line).' },
-    { q: 'What does stratum 16 with "Leap: not synchronized" in a reply mean?', a: 'The server is not synchronized itself; clients must not use its time.' },
-    { q: 'Why does a clock problem break Kerberos?', a: 'Kerberos rejects requests whose timestamps differ from the KDC\'s clock by more than 5 minutes.' },
+    { q: 'Which UDP port must the time server accept from its clients?', a: 'Port 123.' },
+    { q: 'A client shows "NTP service: active" but "System clock synchronized: no", and it logs timeouts. Name two possible causes on the server side.', a: 'A firewall dropping UDP 123, or chrony not allowing the client\'s network (there\'s no allow line for it).' },
+    { q: 'What does stratum 16 with "Leap: not synchronized" in a reply mean?', a: 'The server isn\'t synchronized itself, so clients must not use its time.' },
+    { q: 'Why does a clock problem break Kerberos?', a: 'Because Kerberos rejects requests whose timestamps differ from the KDC\'s clock by more than 5 minutes.' },
   ],
 };
 

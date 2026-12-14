@@ -5,51 +5,54 @@ export const NAT_LESSON: Lesson = {
   moduleId: 'A',
   title: 'NAT: masquerade and port forwarding',
   level: 'intermediate',
-  summary: 'Why private networks need address translation, how source NAT (masquerade) and destination NAT (port forwarding) rewrite packets, how conntrack reverses the translation for replies, and where NAT sits relative to filtering.',
+  summary: 'Why private networks need address translation, how source NAT (masquerade) and destination NAT (port forwarding) rewrite packets, how conntrack reverses the translation for the replies, and where NAT sits in relation to filtering.',
   concepts: ['net.nat', 'net.routing', 'fw.stateful', 'fw.path'],
 
   what: `
-**Network Address Translation (NAT)** means a router rewrites the addresses (and often the ports) in packets as they pass through it. It builds on routing ([IP networking](#/lesson/ipnet/what)) and ports ([Transport and DNS](#/lesson/transport/what)).
+**Network Address Translation (NAT)** means that a router rewrites the addresses (and often the ports) in packets as they pass through it. It builds on two things you've already met: routing ([IP networking](#/lesson/ipnet/what)) and ports ([Transport and DNS](#/lesson/transport/what)).
 
 ### Why NAT exists
-There are only about four billion IPv4 addresses, too few for every device, so internal networks use the reusable **private ranges** of RFC 1918, which are not routed on the Internet, and share a few **public addresses** through NAT.
+There are only about four billion IPv4 addresses, and that's too few for every device to have its own. So internal networks use the reusable **private ranges** of RFC 1918, which aren't routed on the Internet, and they share a few **public addresses** through NAT.
 
-- **Private** (RFC 1918), only these three: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.
-- *Link-local*: **169.254.0.0/16**, an address a computer gives itself when DHCP fails, valid only on its own network segment.
+Here are the special ranges you should be able to recognise:
+- **Private** (RFC 1918), and there are only these three: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.
+- *Link-local*: **169.254.0.0/16**. This is an address a computer gives itself when DHCP fails, and it's valid only on its own network segment.
 - Loopback: **127.0.0.0/8**.
 - Documentation and examples: **192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24**.
 
 :::practice
 Q: Which of these are RFC 1918 private addresses: 172.20.1.5, 172.32.1.5, 192.168.100.1, 100.64.0.1?
-A: **172.20.1.5** (inside 172.16.0.0/12, which runs to 172.31.255.255) and **192.168.100.1**. 172.32.1.5 is outside the /12, and 100.64.0.1 is not RFC 1918.
+A: **172.20.1.5** (it's inside 172.16.0.0/12, which runs to 172.31.255.255) and **192.168.100.1**. 172.32.1.5 is outside the /12, and 100.64.0.1 isn't RFC 1918.
 Q: Why can't a server on the Internet reply directly to 10.0.10.25?
-A: Private addresses are **not routed** on the Internet: the reply would have nowhere to go. The router must replace 10.0.10.25 with a public address.
+A: Private addresses are **not routed** on the Internet, so the reply would have nowhere to go. The router has to replace 10.0.10.25 with a public address.
 :::
 
 ### Two directions
-- **Source NAT (SNAT), often as masquerade**: for connections that start **inside** and go out.
-  - **Dynamic** uplink address (DHCP, PPPoE): use \`masquerade\`. It looks up the interface address for every new connection and forgets its translations when the interface goes down, so a new address works straight away.
-  - **Fixed** uplink address: \`snat to 203.0.113.2\` does the same job with slightly less work per connection.
-- **Destination NAT (DNAT), also called port forwarding**: for connections that start **outside** and come in. This is how a server with a private address is **published** on the Internet.
+NAT comes in two kinds, and which one you need depends on where the connection starts:
+- **Source NAT (SNAT), often as masquerade**: this is for connections that start **inside** and go out.
+  - If the uplink address is **dynamic** (DHCP, PPPoE), use \`masquerade\`. It looks up the interface address for every new connection, and it forgets its translations when the interface goes down, so a new address works straight away.
+  - If the uplink address is **fixed**, \`snat to 203.0.113.2\` does the same job with slightly less work per connection.
+- **Destination NAT (DNAT), also called port forwarding**: this is for connections that start **outside** and come in. It's how a server with a private address is **published** on the Internet.
 
 :::practice
-Q: Which kind of NAT do you need so that staff can browse the web, and which so that customers can reach the company's web server inside?
-A: Staff browsing: **source NAT / masquerade** (connections start inside). Published server: **destination NAT / port forwarding** (connections start outside).
-Q: A branch router gets its public address by PPPoE, and it changes every night. masquerade or snat to?
-A: **masquerade**: it uses the interface's current address for each new connection.
+Q: Which kind of NAT do you need so that staff can browse the web, and which kind so that customers can reach the company's web server inside?
+A: For staff browsing you need **source NAT / masquerade** (the connections start inside). For the published server you need **destination NAT / port forwarding** (the connections start outside).
+Q: A branch router gets its public address by PPPoE, and the address changes every night. Do you use masquerade or snat to?
+A: **masquerade**, because it uses the interface's current address for each new connection.
 :::
 
 ### In the lab
-- **rtr01** has a third interface, **eth2**, with the address **203.0.113.2** on the "Internet" network 203.0.113.0/24, which stands in for real public addresses.
-- Its ruleset has a \`table ip nat\` with two rules: \`oifname "eth2" masquerade\` and \`iifname "eth2" tcp dport 80 dnat to 10.0.20.10:80\` (web requests go to srv01).
-- **ext01** (203.0.113.80) is a host on that "Internet" with no route to any private network.
+The lab has a small stand-in for the Internet so that you can watch NAT work:
+- **rtr01** has a third interface, **eth2**, with the address **203.0.113.2** on the "Internet" network 203.0.113.0/24. That network stands in for real public addresses.
+- Its ruleset has a \`table ip nat\` with two rules: \`oifname "eth2" masquerade\` and \`iifname "eth2" tcp dport 80 dnat to 10.0.20.10:80\` (so web requests go to srv01).
+- **ext01** (203.0.113.80) is a host on that "Internet", and it has no route to any private network.
 
 > Simulated: nftables NAT chains (prerouting, postrouting, masquerade, snat, dnat with an optional port), per-connection translations that reverse replies, the conntrack listing, the order relative to the filter hooks, and per-hop notes showing every rewrite. Not simulated: reverse translation of ICMP error messages, masquerade port collisions.
 `,
 
   internals: `
 ### Where NAT happens inside the router
-On Linux, packet filtering and NAT are done by **netfilter**, which inspects packets at fixed points on their way through the kernel, called **hooks**. NAT uses two of them: **prerouting** (just after a packet arrives) and **postrouting** (just before it leaves).
+On Linux, packet filtering and NAT are both done by **netfilter**. Netfilter inspects packets at fixed points on their way through the kernel, and those points are called **hooks**. NAT uses two of them: **prerouting** (right after a packet arrives) and **postrouting** (right before it leaves).
 
 \`\`\`
               prerouting            forward               postrouting
@@ -58,32 +61,32 @@ On Linux, packet filtering and NAT are done by **netfilter**, which inspects pac
                                     └──▶ input (local)    output ──▶ postrouting
 \`\`\`
 
-The order matters:
-- **DNAT happens in prerouting, before the routing decision.** The router needs to know the real destination to choose the right outgoing interface.
+Read the diagram from left to right, because the order matters:
+- **DNAT happens in prerouting, before the routing decision.** The router needs to know the real destination before it can choose the right outgoing interface.
 - **SNAT and masquerade happen in postrouting, after the routing decision and after filtering.** By then the outgoing interface is known, so masquerade can use its address.
-- **The result:** the forward filter, which sits between the two, sees the **inside addresses**: the DNAT destination (10.0.20.10:80, not 203.0.113.2:80) and the original private source (10.0.10.25, not 203.0.113.2). Firewall rules in the forward chain must therefore be written for those addresses. This is one of the most common NAT mistakes.
+- **The result:** the forward filter sits between the two, so it sees the **inside addresses**. That means the DNAT destination (10.0.20.10:80, not 203.0.113.2:80) and the original private source (10.0.10.25, not 203.0.113.2). Firewall rules in the forward chain must therefore be written for those addresses. Getting this wrong is one of the most common NAT mistakes.
 
 :::practice
 Q: A router forwards public TCP 2222 to an inside server with \`dnat to 10.0.20.30:22\`. The forward chain has policy drop. Which destination address and port must the forward rule match?
-A: The **translated** ones: \`ip daddr 10.0.20.30 tcp dport 22\`. DNAT already happened in prerouting, so the forward filter never sees port 2222.
+A: The **translated** ones: \`ip daddr 10.0.20.30 tcp dport 22\`. DNAT has already happened in prerouting, so the forward filter never sees port 2222.
 Q: Why can masquerade only run in postrouting and not in prerouting?
-A: Masquerade uses the address of the **outgoing** interface, and the outgoing interface is only known after the routing decision, which comes after prerouting.
+A: Masquerade uses the address of the **outgoing** interface. The outgoing interface is only known after the routing decision, and that comes after prerouting.
 :::
 
 ### Only the first packet looks at the NAT rules
-The kernel tracks every connection in its **connection tracking table** (conntrack). NAT rules are only checked for the **first packet** of a connection (conntrack state NEW). The decision is saved with the connection, and every later packet of that flow, in both directions, is translated the same way without looking at the rules again.
+The kernel tracks every connection in its **connection tracking table** (conntrack). NAT rules are only checked for the **first packet** of a connection (conntrack state NEW). The kernel saves the decision with the connection. Every later packet of that flow, in both directions, is then translated the same way without looking at the rules again.
 
-That is why changing a NAT rule does not affect connections that are already open. They keep their old translation until they end, or until you clear them with \`conntrack -F\`.
+That's why changing a NAT rule doesn't affect connections that are already open. They keep their old translation until they end, or until you clear them with \`conntrack -F\`.
 
 :::practice
 Q: You fix a port forward rule, but a client that has an SSH session open through the old rule still reaches the old server. Is the fix broken?
-A: No. Its connection was translated when it started, and that decision is stored in conntrack. **New** connections use the fixed rule; the old one keeps its translation until it ends or its conntrack entry is cleared.
+A: No. That connection was translated when it started, and the decision is stored in conntrack. **New** connections use the fixed rule, while the old one keeps its translation until it ends or its conntrack entry is cleared.
 Q: Why is \`conntrack -F\` risky on a busy production router?
-A: It clears **every** tracked connection, not just the one you are testing, which can break all translated connections passing through the router.
+A: It clears **every** tracked connection, not only the one you're testing, and that can break all the translated connections passing through the router.
 :::
 
 ### Replies are translated back automatically
-Here is an outbound web request with masquerade, hop by hop:
+Let's follow an outbound web request with masquerade, hop by hop:
 \`\`\`
 ws01 → rtr01:   10.0.10.25:52088  → 203.0.113.80:80
 rtr01 → ext01:  203.0.113.2:52088 → 203.0.113.80:80     (source rewritten)
@@ -91,28 +94,31 @@ ext01 → rtr01:  203.0.113.80:80   → 203.0.113.2:52088
 rtr01 → ws01:   203.0.113.80:80   → 10.0.10.25:52088    (destination rewritten back)
 \`\`\`
 
+Notice that nobody wrote a rule for the reply. The router rewrites its destination back on its own, from the saved translation.
+
 Inbound with DNAT, the mirror image happens: the destination is rewritten on the way in, and the **source of the reply** is rewritten back to the public address on the way out. This is essential, because a client only accepts a reply that comes from the address it contacted. If a reply arrived from 10.0.20.10 instead of 203.0.113.2, the client's TCP stack would ignore it.
 
 :::practice
 Q: An inside web server 10.0.20.10 is published as 203.0.113.2:80. Its reply leaves the router towards an Internet client. What is the reply's source address on the Internet side?
 A: **203.0.113.2**, port 80. The router rewrites the reply's source back to the public address, because the client only accepts replies from the address it contacted.
 Q: Why would a client ignore a reply that arrived with source 10.0.20.10 instead of 203.0.113.2?
-A: Its TCP connection is with 203.0.113.2. A packet from another address does not belong to any connection it knows, so its TCP stack discards it.
+A: Its TCP connection is with 203.0.113.2. A packet from another address doesn't belong to any connection it knows, so its TCP stack discards it.
 :::
 
 ### conntrack shows both directions
 \`\`\`
 tcp 6 117 ESTABLISHED src=10.0.10.25 dst=203.0.113.80 sport=52088 dport=80 src=203.0.113.80 dst=203.0.113.2 sport=80 dport=52088 [ASSURED]
 \`\`\`
-Each entry has two sets of addresses and ports. The first is the packet as it arrived (the **original** direction). The second is the **reply** the router expects. If the second is simply the first with source and destination swapped, nothing was translated. Here it is not: the reply is expected at 203.0.113.2, so the source was masqueraded.
+Each entry has two sets of addresses and ports. The first set is the packet as it arrived (the **original** direction). The second set is the **reply** the router expects.
+
+How do you tell whether NAT was applied? If the second set is the first with source and destination swapped and nothing else changed, nothing was translated. Here that's not the case: the reply is expected at 203.0.113.2, so the source was masqueraded.
 
 :::practice
 Q: A conntrack entry reads \`src=10.0.30.7 dst=198.51.100.9 sport=40112 dport=443 src=198.51.100.9 dst=10.0.30.7 sport=443 dport=40112 [UNREPLIED]\`. Was the connection translated, and what does UNREPLIED suggest?
-A: Not translated: the reply part is the original with source and destination simply swapped, so the router expects replies at the **private** address. Combined with [UNREPLIED], this points to **missing masquerade**: the remote side cannot reply to 10.0.30.7.
+A: It wasn't translated: the reply part is the original with source and destination swapped and nothing more, so the router expects replies at the **private** address. Combined with [UNREPLIED], this points to **missing masquerade**: the remote side can't reply to 10.0.30.7.
 Q: For an inbound port forward, which half of the conntrack entry shows the inside server's address?
-A: The **reply** half: its source is the inside server (the DNAT target), while the original half still shows the public address the client connected to.
+A: The **reply** half. Its source is the inside server (the DNAT target), while the original half still shows the public address the client connected to.
 :::
-
 `,
 
   deployment: [
@@ -152,7 +158,7 @@ A: The **reply** half: its source is the inside server (the DNAT target), while 
   ],
 
   configIntro: `
-NAT rules live in nftables chains of type \`nat\`, separate from the filter rules. The NAT inspector below sends one connection through a fresh copy of the lab and shows the same flow on both sides of rtr01, together with the router's conntrack table, so you can see the packet before and after translation.
+NAT rules live in nftables chains of type \`nat\`, and they're kept separate from the filter rules. The NAT inspector below sends one connection through a fresh copy of the lab. It shows you the same flow on both sides of rtr01, together with the router's conntrack table, so you can see the packet before and after translation.
 `,
 
 
@@ -179,35 +185,35 @@ NAT rules live in nftables chains of type \`nat\`, separate from the filter rule
 
   troubleshootingIntro: `
 ### Capture on both sides of the router
-NAT changes packets inside the router, so the most useful evidence is a comparison: what the packet looks like when it arrives, and what it looks like when it leaves.
+NAT changes packets inside the router. So the most useful evidence you can get is a comparison: what the packet looks like when it arrives, and what it looks like when it leaves.
 
-1. **Does the router route at all?** \`sysctl net.ipv4.ip_forward\` must show 1. If it is 0, NAT rules make no difference.
-2. **Outbound: does the packet leave translated?** Run \`tcpdump -n -i eth2\` on the router while you test. A private source address on the Internet-facing interface means masquerade is missing or does not match. Nothing at all means the packet was dropped in the forward chain: check which rule's counters go up with \`nft -a list ruleset\`.
-3. **Inbound: does the packet reach the inside server?** Run \`tcpdump\` on the server. Nothing arrives: look at the forward filter (remember, it sees the translated address) or a wrong DNAT target. The SYN arrives but there is no answer: look at the server's own firewall or its route back.
-4. **What did conntrack record?** \`conntrack -L\` lists the connections. Compare the original and reply directions. A DNAT entry pointing at an unexpected address leads you straight to the faulty rule.
-5. **Old connections:** after changing NAT rules, existing connections keep their old translation. On a lab router, \`conntrack -F\` clears them. Be careful in production: it resets every tracked connection, not just the one you are testing.
+1. **Does the router route at all?** \`sysctl net.ipv4.ip_forward\` must show 1. If it's 0, NAT rules make no difference.
+2. **Outbound: does the packet leave translated?** Run \`tcpdump -n -i eth2\` on the router while you test. If you see a private source address on the Internet-facing interface, masquerade is missing or doesn't match. If you see nothing at all, the packet was dropped in the forward chain: check which rule's counters go up with \`nft -a list ruleset\`.
+3. **Inbound: does the packet reach the inside server?** Run \`tcpdump\` on the server. If nothing arrives, look at the forward filter (remember, it sees the translated address) or for a wrong DNAT target. If the SYN arrives but there's no answer, look at the server's own firewall or its route back.
+4. **What did conntrack record?** \`conntrack -L\` lists the connections. Compare the original and reply directions. A DNAT entry that points at an unexpected address leads you straight to the faulty rule.
+5. **Old connections:** after you change NAT rules, existing connections keep their old translation. On a lab router, \`conntrack -F\` clears them. Be careful in production, though: it resets every tracked connection, not only the one you're testing.
 
 :::practice
 Q: tcpdump on the router's Internet side shows \`IP 10.0.30.7.51022 > 198.51.100.9.443: Flags [S]\`. What does the private source tell you?
-A: The packet left **untranslated**: masquerade is missing or does not match this traffic (check the postrouting rule's oifname).
-Q: An inbound port forward does not work. tcpdump on the inside server shows the SYN arriving, but no SYN-ACK. Where do you look?
-A: At the **server**: its own firewall or its route back (its default gateway must be the router, or replies never return through the NAT).
+A: The packet left **untranslated**, so masquerade is missing or doesn't match this traffic (check the postrouting rule's oifname).
+Q: An inbound port forward doesn't work. tcpdump on the inside server shows the SYN arriving, but no SYN-ACK. Where do you look?
+A: At the **server**: its own firewall or its route back (its default gateway must be the router, or the replies never return through the NAT).
 :::
 
 ### Typical mistakes
-- **No masquerade:** packets leave with private source addresses. The remote side cannot send replies to 10.x addresses (on the real Internet, providers drop such packets), so outbound connections time out.
-- **Wrong DNAT target:** the router faithfully forwards to an address that does not exist (ARP fails, and the router sends ICMP host unreachable) or to the wrong port (a reset comes back: "Connection refused").
-- **Filtering on the public port:** a forward rule matching \`dport 8080\`, when 8080 is translated to port 80, never matches, because the filter sees port 80. Match the inside address and port instead (or, on a real system, \`ct status dnat\`).
-- **Hairpin NAT:** inside clients that use the **public** address of an inside server need an extra SNAT rule, so that replies return through the router (not modelled in the simulator).
-- **ip_forward=0:** if the router does not route, its NAT rules are never reached.
+These are the NAT faults you'll meet most often, with what each one looks like:
+- **No masquerade:** packets leave with private source addresses. The remote side can't send replies to 10.x addresses (on the real Internet, providers drop such packets), so outbound connections time out.
+- **Wrong DNAT target:** the router faithfully forwards to an address that doesn't exist (ARP fails, and the router sends ICMP host unreachable) or to the wrong port (a reset comes back: "Connection refused").
+- **Filtering on the public port:** say 8080 is translated to port 80. A forward rule that matches \`dport 8080\` never matches, because the filter sees port 80. Match the inside address and port instead (or, on a real system, \`ct status dnat\`).
+- **Hairpin NAT:** inside clients that use the **public** address of an inside server need an extra SNAT rule, so that replies return through the router (this isn't modelled in the simulator).
+- **ip_forward=0:** if the router doesn't route, its NAT rules are never reached.
 
 :::practice
 Q: A forward rule allows \`tcp dport 2222\` for a port forward that translates 2222 to 22. Connections time out. Why?
-A: The forward filter sees the **translated** port 22, so a rule for 2222 never matches. Match the inside address and port 22.
-Q: A DNAT points to 10.0.20.99, which does not exist. What does an outside client most likely see?
-A: An error after a moment: the router cannot ARP 10.0.20.99 and answers with **ICMP host unreachable** ("No route to host").
+A: The forward filter sees the **translated** port 22, so a rule for 2222 never matches. Match the inside address and port 22 instead.
+Q: A DNAT points to 10.0.20.99, which doesn't exist. What does an outside client most likely see?
+A: An error after a moment: the router can't ARP 10.0.20.99, so it answers with **ICMP host unreachable** ("No route to host").
 :::
-
 `,
 
   errorMap: [

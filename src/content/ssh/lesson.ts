@@ -5,52 +5,56 @@ export const SSH_LESSON: Lesson = {
   moduleId: 'B',
   title: 'SSH: Secure Shell',
   level: 'beginner',
-  summary: 'How an SSH login really works, from the hostname you type to an authenticated shell, and how to prove which layer failed when it does not.',
+  summary: 'What really happens during an SSH login, from the hostname you type to an authenticated shell, and how you can prove which layer failed when a login doesn\'t work.',
   concepts: ['dns.resolution', 'net.routing', 'net.arp', 'tcp.handshake', 'fw.stateful', 'svc.systemd', 'svc.listening', 'ssh.kex', 'ssh.hostkeys', 'ssh.userauth', 'ssh.authorized-keys', 'linux.permissions', 'ssh.config', 'ssh.authz', 'logs.journal'],
 
   what: `
-**SSH** (Secure Shell, RFC 4251–4254) opens an **encrypted** terminal on another computer. It is the standard way to administer Linux and Unix servers, network devices and, increasingly, Windows servers, and the transport under \`scp\`, \`sftp\`, \`rsync\`, Git over SSH and Ansible.
+**SSH** (Secure Shell, RFC 4251–4254) opens an **encrypted** terminal on another computer. It's the standard way to administer Linux and Unix servers, network devices and, more and more often, Windows servers. It's also the transport underneath \`scp\`, \`sftp\`, \`rsync\`, Git over SSH and Ansible, so you use it even when you never type \`ssh\` yourself.
 
-The server runs **sshd** (the SSH daemon, a background program) on **TCP port 22**; the client runs \`ssh\`.
+There are two programs involved. The server runs **sshd** (the SSH daemon, which is a background program) and it listens on **TCP port 22**. On your side, the client is the \`ssh\` command.
 
 ### What SSH builds on
-Before SSH itself starts, the server's name must resolve ([Transport and DNS](#/lesson/transport/what)), packets need a route there and back ([IP networking](#/lesson/ipnet/what)), every firewall on the way must allow them, and a TCP connection to port 22 must succeed. Many "SSH problems" are therefore in a lower layer; the exact error message shows which.
+Before SSH itself starts, several other things have to work. The server's name must resolve to an address ([Transport and DNS](#/lesson/transport/what)). Packets need a route there and a route back ([IP networking](#/lesson/ipnet/what)). Every firewall on the way must allow them. And a TCP connection to port 22 must succeed.
+
+Why does that matter to you? Because many "SSH problems" aren't in SSH at all: they're in one of those lower layers. The exact error message shows you which one.
 
 :::practice
-Q: List, in order, what must work before sshd itself is even involved in a connection.
+Q: List, in order, what has to work before sshd itself is even involved in a connection.
 A: Name resolution, a route there **and back**, every firewall on the path, and a TCP connection to port 22 that the server's kernel completes because something listens.
-Q: \`ssh srv01\` fails with "Connection timed out". Is that most likely an SSH configuration problem?
+Q: You run \`ssh srv01\` and it fails with "Connection timed out". Is that most likely an SSH configuration problem?
 A: **No.** SSH never started: the TCP connection got no answer. Look at the network and firewalls first.
 :::
 
 ### Problems it solves
-- **Privacy and integrity.** Telnet, rlogin and rsh sent passwords and keystrokes as plain text. SSH encrypts and tamper-protects everything after its key exchange.
-- **Server identity.** A changed **host key** means a rebuilt server, the wrong machine (bad DNS record) or an attacker in the middle.
-- **User identity.** Passwords travel only inside the encrypted channel; **public-key authentication** sends no reusable secret at all.
-- **Channels.** One connection carries an interactive shell, remote commands, file transfer (the SFTP subsystem) and port forwarding, each as a separate **channel**.
+- **Privacy and integrity.** The older tools, Telnet, rlogin and rsh, sent passwords and keystrokes as plain text. SSH encrypts everything after its key exchange and protects it against tampering.
+- **Server identity.** Every server has a **host key**, and your client remembers it. If that key has changed, you're looking at a rebuilt server, the wrong machine (a bad DNS record) or an attacker in the middle.
+- **User identity.** Passwords only travel inside the encrypted channel. **Public-key authentication** goes further and sends no reusable secret at all.
+- **Channels.** One connection can carry an interactive shell, remote commands, file transfer (the SFTP subsystem) and port forwarding. Each of those travels as a separate **channel**.
 
 :::practice
 Q: Why is Telnet unacceptable for administering a server across a shared network?
-A: It sends the password and every keystroke as **plain text**, readable by anyone on the path. SSH encrypts everything after its key exchange.
+A: It sends the password and every keystroke as **plain text**, so anyone on the path can read them. SSH encrypts everything after its key exchange.
 Q: A user copies files with sftp and has a shell open, both to the same server over one SSH connection. What makes that possible?
 A: **Channels**: one SSH connection carries several independent channels (a shell, the SFTP subsystem, port forwards).
 :::
 
 ### Where you meet it
-- Administration, directly or through a **bastion** (jump host): \`ssh -J bastion srv01\`.
-- Automation (Ansible, CI/CD deployment jobs, backups) with key-based logins.
-- Network devices (switches, routers, firewalls such as pfSense), hypervisors, and Windows Server 2019/2022 (optional **OpenSSH Server** feature).
+- Administration, either directly or through a **bastion** (a jump host that you connect through): \`ssh -J bastion srv01\`.
+- Automation (Ansible, CI/CD deployment jobs, backups), which logs in with keys because nobody is there to type a password.
+- Network devices (switches, routers, firewalls such as pfSense), hypervisors, and Windows Server 2019/2022, where it's the optional **OpenSSH Server** feature.
 
 ### The pieces
+Here's what you'll find on a system that uses SSH:
+
 - Programs: \`ssh\` (client), \`sshd\` (server), \`ssh-keygen\` (creates keys), \`ssh-agent\` (holds your unlocked keys in memory), \`ssh-copy-id\` (installs your public key on a server), \`ssh-keyscan\` (fetches a server's host key).
-- Server identity: **host key pairs** in \`/etc/ssh/ssh_host_*_key\`.
-- Your identity: **user key pairs** in \`~/.ssh/id_*\` on your computer; the public half is authorised on the server in \`~/.ssh/authorized_keys\`.
-- Your client's record of known servers: \`~/.ssh/known_hosts\`.
+- The server's identity: **host key pairs** in \`/etc/ssh/ssh_host_*_key\`.
+- Your identity: **user key pairs** in \`~/.ssh/id_*\` on your computer. The public half is authorised on the server, in \`~/.ssh/authorized_keys\`.
+- Your client's record of the servers it already knows: \`~/.ssh/known_hosts\`.
 
 > Simulated: OpenSSH 9.2 on Debian 12 (server and client), with this version's messages and log lines. Other versions differ in details (for example, Ubuntu 22.10 and later start sshd through systemd socket activation).
 
 :::practice
-Q: Which file on your workstation holds the host keys of servers you have trusted before, and which file on a server lists the public keys allowed to log in as a user?
+Q: Which file on your workstation holds the host keys of servers you've trusted before, and which file on a server lists the public keys allowed to log in as a user?
 A: Your **~/.ssh/known_hosts**; the user's **~/.ssh/authorized_keys** on the server.
 Q: Which tool installs your public key into a server account's authorized_keys?
 A: \`ssh-copy-id user@server\`.
@@ -58,10 +62,11 @@ A: \`ssh-copy-id user@server\`.
 `,
   internals: `
 ### Three protocol layers (RFC 4251)
-SSH itself is built in three layers, each running inside the one before it:
-- **Transport layer (RFC 4253)**: version exchange, algorithm negotiation, key exchange, server authentication by host key, then encryption + integrity for everything that follows.
-- **User authentication protocol (RFC 4252)**: runs *inside* the encrypted transport; the client proves who the user is (publickey, password, keyboard-interactive, GSSAPI/Kerberos, hostbased).
-- **Connection protocol (RFC 4254)**: multiplexes channels (session/shell, exec, subsystem sftp, direct-tcpip and forwarded-tcpip for port forwarding) over the single transport.
+SSH itself is built in three layers, and each one runs inside the one before it:
+
+- **Transport layer (RFC 4253)**: this comes first. It does the version exchange, algorithm negotiation, key exchange and server authentication by host key, and then it provides encryption + integrity for everything that follows.
+- **User authentication protocol (RFC 4252)**: this runs *inside* the encrypted transport. Here the client proves who the user is, using one of the methods publickey, password, keyboard-interactive, GSSAPI/Kerberos or hostbased.
+- **Connection protocol (RFC 4254)**: this multiplexes channels over the single transport, which means it lets several independent streams share it. The channel types are session/shell, exec, subsystem sftp, and direct-tcpip and forwarded-tcpip for port forwarding.
 
 :::practice
 Q: In which layer does the password or key check happen, and is it encrypted?
@@ -71,36 +76,39 @@ A: The **connection protocol**: it multiplexes several channels (session, sftp s
 :::
 
 ### Everything that happens for \`ssh srv01.corp.lab\`
-Here is the whole journey of one connection, in order. Each step depends on the previous one, so when SSH fails, the error message tells you which step it reached.
+Let's follow one connection through its whole journey, in order. Each step depends on the one before it. That's useful to you: when SSH fails, the error message tells you which step the connection reached.
 
-1. **Configuration.** The client merges command-line options, \`~/.ssh/config\` and \`/etc/ssh/ssh_config\`. The first value obtained for each option wins.
-2. **Name resolution.** \`getaddrinfo()\` consults NSS: \`/etc/hosts\` first, then DNS servers in \`/etc/resolv.conf\` (with search domains for short names). No answer → "Could not resolve hostname".
-3. **Routing and ARP.** The kernel looks up the destination in the routing table (longest prefix match), chooses the source address and next hop (the default gateway for remote networks), and resolves the next hop's MAC address with ARP.
-4. **TCP three-way handshake** to port 22: SYN, SYN-ACK, ACK. The server's kernel completes this *before* sshd is involved, as long as a socket is listening. Firewalls along the way (and on the server) must allow the SYN and the replies (stateful rules track the connection).
-5. **Identification strings.** Both sides send \`SSH-2.0-<software>\` in clear text.
-6. **KEXINIT (key exchange initialisation).** Each side lists the encryption and signing algorithms it supports, in order of preference. For each category, they use the first algorithm on the client's list that the server also supports. If there is none, the connection stops here.
-7. **Key exchange** (for example \`sntrup761x25519-sha512@openssh.com\` or \`curve25519-sha256\`). Both sides send each other temporary ("ephemeral") public values. From them, each side calculates the same shared secret *K* and a fingerprint of the conversation so far, the exchange hash *H*, without the secret ever crossing the network. The server signs *H* with its **host key** to prove its identity.
-8. **Host key verification.** The client checks the signature, then compares the host key with its \`known_hosts\` file. If it matches, it continues. If the server is unknown, it asks you whether to trust it ("trust on first use"). If the key is different from last time, it refuses with "REMOTE HOST IDENTIFICATION HAS CHANGED". Two very different things produce that warning: a server that was legitimately rebuilt or got new keys, and someone intercepting the connection (a man-in-the-middle). The warning cannot tell them apart, so **do not just delete the old line**. First compare the fingerprint in the warning with one from a channel you trust: the server's console (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\`), the change record, or published fingerprints. Only if they match, remove the old entry (\`ssh-keygen -R srv01\`) and connect again.
-9. **NEWKEYS.** From now on every packet is encrypted and authenticated with keys derived from *K* and *H*.
-10. **User authentication (ssh-userauth).** The client asks which login methods are allowed (by trying the method "none"), then tries them. For **publickey**, it first asks whether a particular key would be accepted, then proves it holds the private key by signing data that includes this session's identifier. The private key itself never leaves the client.
-11. **Authorization and account checks** on the server: account exists, not excluded by \`AllowUsers\`/\`DenyUsers\`/\`AllowGroups\`, valid shell, PAM account rules, \`PermitRootLogin\`.
-12. **Session.** sshd opens a PAM session (logind session, MOTD, environment), allocates a pseudo-terminal and starts the user's shell. Channels carry the terminal data.
+1. **Configuration.** The client merges command-line options, \`~/.ssh/config\` and \`/etc/ssh/ssh_config\`. For each option, the first value it obtains wins.
+2. **Name resolution.** The client calls \`getaddrinfo()\`, which consults NSS: \`/etc/hosts\` first, then the DNS servers in \`/etc/resolv.conf\` (with search domains for short names). If there's no answer, you get "Could not resolve hostname".
+3. **Routing and ARP.** The kernel looks up the destination in the routing table (longest prefix match). From that it chooses the source address and the next hop, which is the default gateway for remote networks. Then it resolves the next hop's MAC address with ARP.
+4. **TCP three-way handshake** to port 22: SYN, SYN-ACK, ACK. The server's kernel completes this *before* sshd is involved, as long as a socket is listening. Firewalls along the way (and on the server) must allow the SYN and the replies. Stateful rules track the connection, which is how the replies get through.
+5. **Identification strings.** Both sides introduce themselves by sending \`SSH-2.0-<software>\`, in clear text.
+6. **KEXINIT (key exchange initialisation).** Each side lists the encryption and signing algorithms it supports, in order of preference. For each category, they use the first algorithm on the client's list that the server also supports. If there isn't one, the connection stops here.
+7. **Key exchange** (for example \`sntrup761x25519-sha512@openssh.com\` or \`curve25519-sha256\`). Both sides send each other temporary ("ephemeral") public values. From them, each side calculates the same shared secret *K* and a fingerprint of the conversation so far, called the exchange hash *H*. The secret itself never crosses the network. The server then signs *H* with its **host key** to prove its identity.
+8. **Host key verification.** The client checks the signature, then compares the host key with its \`known_hosts\` file. If it matches, the client continues. If the server is unknown, it asks you whether to trust it ("trust on first use"). If the key is different from last time, it refuses with "REMOTE HOST IDENTIFICATION HAS CHANGED". Two very different things produce that warning: a server that was legitimately rebuilt or got new keys, and someone intercepting the connection (a man-in-the-middle). The warning can't tell them apart, so **do not just delete the old line**. First compare the fingerprint in the warning with one from a channel you trust: the server's console (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\`), the change record, or published fingerprints. Only if they match do you remove the old entry (\`ssh-keygen -R srv01\`) and connect again.
+9. **NEWKEYS.** From this point on, every packet is encrypted and authenticated with keys derived from *K* and *H*.
+10. **User authentication (ssh-userauth).** The client asks which login methods are allowed (it does this by trying the method "none"), then tries them. For **publickey**, it first asks whether a particular key would be accepted. Then it proves it holds the private key by signing data that includes this session's identifier. The private key itself never leaves the client.
+11. **Authorization and account checks** on the server. The server checks that the account exists, that it isn't excluded by \`AllowUsers\`/\`DenyUsers\`/\`AllowGroups\`, that it has a valid shell, and that the PAM account rules and \`PermitRootLogin\` allow the login.
+12. **Session.** sshd opens a PAM session (logind session, MOTD, environment), allocates a pseudo-terminal and starts the user's shell. From here, channels carry the terminal data.
 
 :::practice
 Q: \`ssh srv01\` fails with "Could not resolve hostname". Which steps were never reached?
-A: Everything from step 3 on: no route lookup, no TCP connection, no SSH. The failure is **name resolution**; check /etc/hosts, resolv.conf and DNS.
+A: Everything from step 3 on: no route lookup, no TCP connection, no SSH. The failure is **name resolution**, so check /etc/hosts, resolv.conf and DNS.
 Q: A connection fails with "no matching key exchange method found". At which step did it stop, and had any user credential been sent?
-A: At **KEXINIT** (step 6): the two sides share no key exchange algorithm. No credential was sent; user authentication (step 10) was never reached.
+A: At **KEXINIT** (step 6): the two sides share no key exchange algorithm. No credential was sent, because user authentication (step 10) was never reached.
 :::
 
 ### What someone capturing the traffic can see
-Steps 1 to 8 happen **before** NEWKEYS, so they travel unencrypted. That is by design: the two sides cannot encrypt until they have agreed how. Someone with a packet capture of an SSH login, but without the session keys, can therefore read:
+Steps 1 to 8 happen **before** NEWKEYS, so they travel unencrypted. That's by design: the two sides can't encrypt until they've agreed how.
+
+So what can someone read if they have a packet capture of an SSH login, but not the session keys?
+
 - the IP addresses and ports of both ends (as for any TCP connection);
 - both identification strings, which reveal the software and version (\`SSH-2.0-OpenSSH_9.2p1 Debian-2\`);
 - the KEXINIT lists of supported algorithms, and the algorithms both sides chose;
-- the server's public host key (it is public: it only proves who the server is).
+- the server's public host key (it's public: it only proves who the server is).
 
-Everything from NEWKEYS on is encrypted: the user name, the login method, the password or key signature, and every command and its output. The observer still sees the **size and timing** of the encrypted packets. To find out *who* logged in, you need the server's log (\`journalctl -u ssh\`), not the capture.
+Everything from NEWKEYS on is encrypted: the user name, the login method, the password or key signature, and every command and its output. The observer still sees the **size and timing** of the encrypted packets, though. If you need to find out *who* logged in, the capture won't tell you. You need the server's log (\`journalctl -u ssh\`).
 
 :::practice
 Q: From a capture alone, can you tell which SSH software version the server runs?
@@ -110,21 +118,24 @@ A: **No.** User authentication happens after NEWKEYS, inside the encryption. For
 :::
 
 ### Operating-system components on the server
-sshd does not work alone. Several parts of the operating system take part in every login:
-- **systemd**, the Linux service manager that starts and supervises background programs, starts \`ssh.service\`, which on Debian first runs \`sshd -t\` (configuration test) and then \`sshd -D\`. A failed test means sshd does not start.
-- The main sshd process (the **listener**) accepts each connection and starts a separate **child process** for it. Everything that happens before login runs in an unprivileged, sandboxed process (this is called **privilege separation**), so a bug triggered by an attacker's data does not run as root.
-- **PAM** (Pluggable Authentication Modules, configured in \`/etc/pam.d/sshd\`) is the shared login framework of Linux. It handles password verification (\`pam_unix\` against \`/etc/shadow\`), account checks and session setup when \`UsePAM yes\`.
-- **The journal** receives sshd's messages (Debian 12 does not install rsyslog by default, so there is no \`/var/log/auth.log\`; use \`journalctl -u ssh\`).
+sshd doesn't work alone. Several parts of the operating system take part in every login, and any of them can be the reason a login fails:
+
+- **systemd** is the Linux service manager: it starts and supervises background programs. It starts \`ssh.service\`, which on Debian first runs \`sshd -t\` (a configuration test) and then \`sshd -D\`. If the test fails, sshd doesn't start.
+- The main sshd process (the **listener**) accepts each connection and starts a separate **child process** for it. Everything that happens before login runs in an unprivileged, sandboxed process. This is called **privilege separation**, and the reason for it is that a bug triggered by an attacker's data then doesn't run as root.
+- **PAM** (Pluggable Authentication Modules, configured in \`/etc/pam.d/sshd\`) is the shared login framework of Linux. When \`UsePAM yes\` is set, it handles password verification (\`pam_unix\` against \`/etc/shadow\`), account checks and session setup.
+- **The journal** receives sshd's messages. Debian 12 doesn't install rsyslog by default, so there's no \`/var/log/auth.log\`. Use \`journalctl -u ssh\` instead.
 - **The host firewall** (nftables on Debian 12) filters packets before they reach any socket.
 
 :::practice
-Q: \`systemctl restart ssh\` fails and sshd is not running afterwards. Which built-in check most likely stopped it?
+Q: \`systemctl restart ssh\` fails and sshd isn't running afterwards. Which built-in check most likely stopped it?
 A: On Debian the unit first runs **\`sshd -t\`** (ExecStartPre). A configuration error makes that test fail, and sshd is not started.
 Q: Which component checks a password against /etc/shadow when \`UsePAM yes\` is set?
 A: **PAM**, through the \`pam_unix\` module configured in /etc/pam.d/sshd.
 :::
 
 ### Keys: who proves what
+SSH uses three kinds of key, and it helps to keep them apart. For each one, ask where it lives, what it proves, and what it's checked against:
+
 | Key | Lives | Proves | Checked against |
 |---|---|---|---|
 | Host key (private) | server \`/etc/ssh/ssh_host_*_key\` | "I am the same server as before" | client \`known_hosts\` |
@@ -135,19 +146,20 @@ A: **PAM**, through the \`pam_unix\` module configured in /etc/pam.d/sshd.
 Q: Which file must contain the user's **public** key for a key-based login, and on which machine?
 A: \`~/.ssh/authorized_keys\` of the target account, on the **server**.
 Q: A server was reinstalled and got new host keys. Which file on the client produces the warning, and why does it matter which key was stored there?
-A: \`~/.ssh/known_hosts\`. It holds the host key the client trusted before; a different key could be a rebuild or an attacker, so the client refuses until you verify the new fingerprint.
+A: \`~/.ssh/known_hosts\`. It holds the host key the client trusted before. A different key could be a rebuild or an attacker, so the client refuses until you verify the new fingerprint.
 :::
 
 ### Dependencies
-SSH works only if *every* layer below it works: name resolution → client route → each router's forwarding and return path → firewalls → a listening sshd with a valid configuration → common algorithms → host-key trust → an existing, authorised account → a usable credential with safe file permissions → a valid shell. Each failure produces a **distinct** symptom, which is why reading the exact error message is the first troubleshooting step. Use the dependency map below to switch dependencies off, predict the result, and see what the simulator computes.
+SSH works only if *every* layer below it works. Here's the whole chain: name resolution → client route → each router's forwarding and return path → firewalls → a listening sshd with a valid configuration → common algorithms → host-key trust → an existing, authorised account → a usable credential with safe file permissions → a valid shell.
+
+Each failure in that chain produces a **distinct** symptom. That's why reading the exact error message is the first troubleshooting step. Use the dependency map below to switch dependencies off, predict the result, and see what the simulator computes.
 
 :::practice
 Q: A colleague's key login worked yesterday and today gives "Permission denied (publickey)". The server is reachable and other users can log in. Which dependencies are still candidates?
-A: Those specific to this user: the key itself (or the client not offering it), \`authorized_keys\` content, **file permissions** of the home directory, ~/.ssh or authorized_keys (StrictModes), and whether the account is allowed (AllowUsers/AllowGroups, locked account). The network, sshd and host keys are fine, because others log in.
+A: The ones specific to this user: the key itself (or the client not offering it), \`authorized_keys\` content, **file permissions** of the home directory, ~/.ssh or authorized_keys (StrictModes), and whether the account is allowed (AllowUsers/AllowGroups, locked account). The network, sshd and host keys are fine, because others log in.
 Q: Why does reading the exact error message come first when SSH fails?
 A: Each failed dependency produces a **different** message (resolve, refused, timed out, host key, permission denied), so the message tells you which layer to investigate.
 :::
-
 `,
 
   deployment: [
@@ -203,20 +215,21 @@ A: Each failed dependency produces a **different** message (resolve, refused, ti
   ],
 
   configIntro: `
-sshd reads its configuration file, \`/etc/ssh/sshd_config\`, when it starts and when it is told to reload. Four rules explain most surprises:
-- **The first value for a setting wins.** If the same keyword appears twice, the second one is ignored. (A few list keywords, such as \`Port\`, \`ListenAddress\`, \`HostKey\` and \`AllowUsers\`, add up instead.) Debian's file starts with \`Include /etc/ssh/sshd_config.d/*.conf\`, so settings in those drop-in files take priority over the main file.
-- **Lines starting with # are comments.** In the default file they document the default values; they do not configure anything. \`#PasswordAuthentication yes\` does nothing.
-- **Edits only take effect after a reload or restart.** Until then, sshd keeps running with the old configuration. Always test the file with \`sshd -t\` before reloading, and check the result with \`sshd -T\`, which prints the settings sshd would actually use. Add \`-C user=alice,addr=10.0.10.25\` to see how Match blocks apply to one particular connection.
-- **A Match block lasts until the next Match line or the end of the file.** Every line after \`Match Address 10.0.30.0/24\` applies only to connections that match, so put global settings first and Match blocks **last**. A narrow exception looks like this: strict global settings, then one block that relaxes a single setting for one network:
+sshd reads its configuration file, \`/etc/ssh/sshd_config\`, when it starts and when it's told to reload. Most of the surprises you'll meet come down to four rules:
+
+- **The first value for a setting wins.** If the same keyword appears twice, the second one is ignored. (A few list keywords, such as \`Port\`, \`ListenAddress\`, \`HostKey\` and \`AllowUsers\`, add up instead.) Debian's file starts with \`Include /etc/ssh/sshd_config.d/*.conf\`, and because that line comes first, settings in those drop-in files take priority over the main file.
+- **Lines starting with # are comments.** In the default file they document the default values, and they don't configure anything. So \`#PasswordAuthentication yes\` does nothing.
+- **Edits only take effect after a reload or restart.** Until then, sshd keeps running with the old configuration. Always test the file with \`sshd -t\` before you reload, and check the result with \`sshd -T\`, which prints the settings sshd would actually use. Add \`-C user=alice,addr=10.0.10.25\` to see how Match blocks apply to one particular connection.
+- **A Match block lasts until the next Match line or the end of the file.** Every line after \`Match Address 10.0.30.0/24\` applies only to connections that match, so put global settings first and Match blocks **last**. Here's what a narrow exception looks like: strict global settings, then one block that relaxes a single setting for one network:
 \`\`\`
 PermitRootLogin no
 PasswordAuthentication no
 Match Address 192.168.50.0/24
     PasswordAuthentication yes
 \`\`\`
-Connections from 192.168.50.x may use passwords; everyone else may not. Root logins stay forbidden for everyone, because the Match block does not change that setting. (The indentation is only for people; sshd ignores it.)
+Read that from the top. Connections from 192.168.50.x may use passwords, and everyone else may not. Root logins stay forbidden for everyone, because the Match block doesn't change that setting. (The indentation is only there for people. sshd ignores it.)
 
-The explorer below runs the simulator's sshd parser on whatever you type and shows the effective result, exactly as \`sshd -T\` would.
+The explorer below runs the simulator's sshd parser on whatever you type and shows you the effective result, exactly as \`sshd -T\` would.
 `,
   configFiles: [
     {
@@ -267,15 +280,15 @@ The explorer below runs the simulator's sshd parser on whatever you type and sho
 
   troubleshootingIntro: `
 ### A method, not a guess
-Restarting sshd, or opening the firewall "to see if that helps", often hides the real problem or creates a new one. Work methodically instead:
+It's tempting to restart sshd, or to open the firewall "to see if that helps". Don't: that often hides the real problem or creates a new one. Work through it methodically instead:
 
-1. **Read the exact error message on the client.** Each layer fails with its own message (see the table below): "Could not resolve hostname" is DNS, "Connection refused" means nothing listens on port 22, "Connection timed out" means packets are dropped, "Permission denied" means the connection worked but the login was refused. Add \`-v\` to the ssh command to see how far the conversation got.
-2. **Work out where it failed.** Before TCP (name resolution), during TCP (network, firewall, or no listener), during the key exchange, or during login?
+1. **Read the exact error message on the client.** Each layer fails with its own message (see the table below). "Could not resolve hostname" is DNS. "Connection refused" means nothing listens on port 22. "Connection timed out" means packets are dropped. "Permission denied" means the connection worked but the login was refused. Add \`-v\` to the ssh command to see how far the conversation got.
+2. **Work out where it failed.** Was it before TCP (name resolution), during TCP (network, firewall, or no listener), during the key exchange, or during login?
 3. **Collect evidence on both ends.** On the client: \`ssh -v\`, \`getent hosts\` (name), \`ip route get\` (route), \`nc -zv HOST 22\` (TCP). On the server: \`systemctl status ssh\` (is sshd running?), \`ss -tlnp\` (is it listening, and on which address?), \`journalctl -u ssh\` (sshd's log), \`nft list ruleset\` (firewall), \`tcpdump\` (what arrives).
-4. **Form one hypothesis and test it** with a command whose result would be different if you were wrong. For example: "sshd only listens on 127.0.0.1" is confirmed or ruled out by one look at \`ss -tlnp\`.
-5. **Fix it in the saved configuration**, then check that it works now **and** after a reboot, and that you did not weaken security on the way.
+4. **Form one hypothesis and test it** with a command whose result would be different if you were wrong. For example, take the hypothesis "sshd only listens on 127.0.0.1". One look at \`ss -tlnp\` confirms it or rules it out.
+5. **Fix it in the saved configuration**, then check that it works now **and** after a reboot, and that you didn't weaken security on the way.
 
-The client is deliberately vague about login failures, so that it does not help attackers guess which part was wrong. The reason (wrong password, user not allowed, bad file permissions) is only written in the **server's log**, so always read it.
+One thing to know about login failures: the client is deliberately vague about them, so that it doesn't help attackers guess which part was wrong. The reason (wrong password, user not allowed, bad file permissions) is only written in the **server's log**, so always read it.
 
 :::practice
 Q: A login fails with "Permission denied (publickey,password)". The client gives no detail. Where is the reason written?
@@ -285,7 +298,7 @@ A: The login is refused, so sshd is already running and answering. A restart can
 :::
 
 ### Scoring engines and other programs (Go's SSH client)
-Competition scoring engines (CCDC and similar), monitoring and automation tools are often written in Go and report **Go's** error text, not OpenSSH's. They usually log in with a password, try it **once**, and ignore host keys. Translate the message, then investigate exactly as above:
+Not everything that logs in over SSH is OpenSSH. Competition scoring engines (CCDC and similar), monitoring and automation tools are often written in Go, and they report **Go's** error text, not OpenSSH's. They usually log in with a password, try it **once**, and ignore host keys. So when you see one of these messages, translate it first, then investigate exactly as above:
 
 | Scoring engine / Go message | OpenSSH equivalent | What it tells you | First check on the server |
 |---|---|---|---|
@@ -299,7 +312,9 @@ Competition scoring engines (CCDC and similar), monitoring and automation tools 
 | \`ssh: handshake failed: EOF\` | Connection closed by IP port 22 | The server dropped the connection: expired account (PAM account check), MaxStartups, sshd crash | \`journalctl -u ssh\`, \`chage -l U\` |
 | \`Process exited with status 1\` (check command) | This account is currently not available. | Login worked; the shell or command failed (nologin shell, missing home) | \`getent passwd U\` |
 
-The same Go message ("attempted methods [none password]") covers several unrelated causes: the server log tells them apart ("Failed password", "pam_faillock … temporarily locked", "not allowed because …"). A check that turns from **refused** to **timed out** means two things changed: the service came back but something now drops the packets (a firewall rule added in the meantime) — fix both, and make sure the service starts at boot. A check that fails, passes, then fails again usually means a lockout that expires and is re-triggered, or a password someone keeps changing back. Practise these in the **Scored services** tickets.
+Notice that the same Go message ("attempted methods [none password]") covers several unrelated causes. The server log is what tells them apart ("Failed password", "pam_faillock … temporarily locked", "not allowed because …").
+
+Watch how a check changes over time, too. A check that turns from **refused** to **timed out** means two things changed: the service came back, but something now drops the packets (a firewall rule added in the meantime). Fix both, and make sure the service starts at boot. A check that fails, passes, then fails again usually means a lockout that expires and is re-triggered, or a password someone keeps changing back. You can practise these in the **Scored services** tickets.
 
 :::practice
 Q: A scoring engine reports \`ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password], no supported methods remain\`. Did the TCP connection work?
@@ -307,7 +322,6 @@ A: **Yes.** The handshake reached authentication and the server **refused the pa
 Q: The engine's message changes from "connection refused" to "check timed out" after a teammate's change. What two things changed?
 A: sshd came **back** (so no more RST), but something now **drops** the packets, typically a firewall rule added meanwhile. Fix both, and make sure sshd starts at boot.
 :::
-
 `,
 
   errorMap: [

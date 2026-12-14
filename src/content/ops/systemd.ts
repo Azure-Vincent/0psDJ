@@ -172,7 +172,7 @@ export const SYSTEMD_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Linux service administration: systemd, logs and the filesystem',
   level: 'beginner',
-  summary: 'How Linux starts and supervises services, where every configuration and log file lives, and how to find out why a service will not start.',
+  summary: `We'll look at how Linux starts and supervises services, and where every configuration and log file lives. Then you'll learn how to find out why a service won't start.`,
   concepts: ['svc.systemd', 'logs.journal', 'linux.fs', 'svc.listening', 'linux.permissions', 'ops.recovery'],
   mode: 'simulated',
   guide: SYSTEMD_GUIDE,
@@ -180,106 +180,108 @@ export const SYSTEMD_LESSON: Lesson = {
 
   what: `
 
-**systemd** is the **init system** and **service manager** on almost every current Linux distribution (Debian, Ubuntu, RHEL, Rocky, Alma, SUSE, Fedora). The kernel starts it as **process 1** (\`/sbin/init\` is a link to it), and it starts, supervises and stops the background **services** (or **daemons**). Services declare what they need and in which order; independent services start in parallel.
+**systemd** is the **init system** and **service manager** on almost every current Linux distribution (Debian, Ubuntu, RHEL, Rocky, Alma, SUSE, Fedora). What does that mean in practice? The kernel starts it as **process 1** (\`/sbin/init\` is a link to it). From then on it starts, supervises and stops the background **services**, which you'll also hear called **daemons**. Each service declares what it needs and in which order. Services that don't depend on each other start in parallel.
 
 ### Units: what systemd manages
-A **unit** is anything systemd manages, described by a small INI-style file. The suffix is the type:
+A **unit** is anything systemd manages. Each unit is described by a small INI-style file, and the suffix of the file name tells you the type:
 - \`.service\`: a process or a one-shot command (\`ssh.service\`, \`nftables.service\`).
-- \`.socket\`: a listening socket that starts a service on the first connection (**socket activation**; Ubuntu 22.10+ ships \`ssh.socket\`, so systemd holds the port until someone connects).
-- \`.target\`: a named group of units, used as a synchronisation point (\`multi-user.target\`, \`network-online.target\`). Targets replace SysV runlevels.
-- \`.timer\`: runs a service on a schedule, like cron (\`apt-daily.timer\`, \`logrotate.timer\`).
-- \`.mount\`: a mounted filesystem, usually generated from \`/etc/fstab\`.
+- \`.socket\`: a listening socket that starts a service when the first connection arrives. This is called **socket activation**. Ubuntu 22.10+ ships \`ssh.socket\`, so there systemd holds the port until someone connects.
+- \`.target\`: a named group of units, used as a synchronisation point (\`multi-user.target\`, \`network-online.target\`). Targets replace the SysV runlevels.
+- \`.timer\`: runs a service on a schedule, the way cron does (\`apt-daily.timer\`, \`logrotate.timer\`).
+- \`.mount\`: a mounted filesystem. These are usually generated from \`/etc/fstab\`.
 - \`.path\`: starts a service when a file or directory changes.
 
 :::practice
 Q: Which unit type would you use to run a cleanup script every night at 02:00?
 A: A **.timer** unit that starts a .service unit containing the script.
-Q: On Ubuntu 24.04, \`ss -tlnp\` shows port 22 owned by systemd, and sshd is not running. Is SSH broken?
+Q: On Ubuntu 24.04, \`ss -tlnp\` shows port 22 owned by systemd, and sshd isn't running. Is SSH broken?
 A: No. **ssh.socket** holds the port (socket activation) and starts sshd when the first connection arrives.
 :::
 
 ### Processes vs units, and cgroups
-A unit is a *definition*; when it runs it has one or more *processes*. systemd puts all processes of a service in one **control group** (e.g. \`/system.slice/ssh.service\`, shown on the \`CGroup:\` line of \`systemctl status\`), so it can stop a service completely even if it forked many children. \`KillMode=process\` on ssh.service tells systemd to kill only the listener, so existing SSH sessions survive a restart.
+A unit is a *definition*. When it runs, it has one or more *processes*. So how does systemd keep track of which processes belong to which service? It puts all the processes of a service in one **control group** (e.g. \`/system.slice/ssh.service\`, which you can see on the \`CGroup:\` line of \`systemctl status\`). That's why it can stop a service completely, even if the service forked many children.
+
+There's one exception worth knowing. \`KillMode=process\` on ssh.service tells systemd to kill only the listener, so your existing SSH sessions survive a restart.
 
 :::practice
-Q: Why can systemd stop a service completely even if it forked many child processes?
+Q: Why can systemd stop a service completely, even if it forked many child processes?
 A: All of the service's processes live in **one control group**, and systemd stops the whole group.
 Q: Why do your open SSH sessions survive \`systemctl restart ssh\`?
 A: ssh.service has \`KillMode=process\`: systemd kills only the listener process, not the per-connection children in the same cgroup.
 :::
 
 ### Targets and the boot sequence
-At boot systemd activates \`default.target\`, a symlink to \`multi-user.target\` on servers (\`graphical.target\` on desktops). That target *wants* everything enabled for it, which in turn needs:
-- \`sysinit.target\`: early setup: mounts, swap, udev, journald, kernel parameters (systemd-sysctl), and on Debian also \`nftables.service\` (\`WantedBy=sysinit.target\`), so the firewall is up before any interface.
+At boot, systemd activates \`default.target\`. On servers that's a symlink to \`multi-user.target\` (on desktops, to \`graphical.target\`). That target *wants* everything that has been enabled for it, and those units in turn need the following targets:
+- \`sysinit.target\`: early setup. This covers mounts, swap, udev, journald and kernel parameters (systemd-sysctl). On Debian it also covers \`nftables.service\` (\`WantedBy=sysinit.target\`), so the firewall is up before any interface is.
 - \`basic.target\`: sockets, timers and paths are ready.
-- \`network.target\`: the network management service has been **started**; addresses may not be configured yet. \`After=network.target\` is enough for services that bind to 0.0.0.0 (sshd).
-- \`network-online.target\`: a *wait-online* service has confirmed that the network is **configured** (an address and route exist). Use \`Wants=\` + \`After=network-online.target\` only for units that must reach another host at start (NFS mounts, a DHCP server that must bind to a configured address, a service connecting to a remote database), because it can delay the boot.
+- \`network.target\`: the network management service has been **started**. Addresses may not be configured yet. \`After=network.target\` is enough for services that bind to 0.0.0.0 (sshd), because they don't need a specific address to exist.
+- \`network-online.target\`: a *wait-online* service has confirmed that the network is **configured** (an address and a route exist). Use \`Wants=\` + \`After=network-online.target\` only for units that must reach another host when they start: NFS mounts, a DHCP server that must bind to a configured address, a service connecting to a remote database. Why only those? Because waiting for this target can delay the boot.
 
 :::practice
 Q: A web server only needs to bind to 0.0.0.0:80 at start. Should its unit use network.target or network-online.target?
 A: \`After=network.target\` is enough: binding to 0.0.0.0 does not need a configured address. network-online.target would only delay the boot.
-Q: A service connects to a remote database the moment it starts and fails at boot, but starts fine by hand later. Which target is it missing?
+Q: A service connects to a remote database the moment it starts. It fails at boot, but starts fine by hand later. Which target is it missing?
 A: \`network-online.target\`, with both \`Wants=\` and \`After=\`: it needs the network to be configured before it starts.
 :::
 
 ### Dependencies: requirement and ordering are different
-- **Requirement** (what else must be started): \`Wants=\` (start it too, continue if it fails), \`Requires=\` (start it too, fail/stop if it fails), \`BindsTo=\` (like Requires, and also stop when the other unit stops, e.g. a device disappears).
-- **Ordering**: \`After=\` and \`Before=\`. They do not start anything.
-- You almost always need both: \`Wants=network-online.target\` *and* \`After=network-online.target\`. With only \`After=\`, the target might not be part of the boot at all; with only \`Wants=\`, both start in parallel.
-- \`[Install] WantedBy=multi-user.target\` is not a runtime dependency: it tells \`systemctl enable\` where to create the symlink.
+- **Requirement** answers the question "what else must be started?". You have \`Wants=\` (start it too, and continue if it fails), \`Requires=\` (start it too, and fail/stop if it fails) and \`BindsTo=\` (like Requires, and also stop when the other unit stops, e.g. when a device disappears).
+- **Ordering** is \`After=\` and \`Before=\`. These only set the order. They don't start anything.
+- You almost always need both: \`Wants=network-online.target\` *and* \`After=network-online.target\`. Think about what happens with only one. With only \`After=\`, the target might not be part of the boot at all. With only \`Wants=\`, both units start in parallel.
+- \`[Install] WantedBy=multi-user.target\` looks like a dependency, but it isn't a runtime one. It tells \`systemctl enable\` where to create the symlink.
 
 :::practice
-Q: A unit says \`Requires=postgresql.service\` but no After=. postgresql takes 10 seconds to start. What can go wrong?
+Q: A unit says \`Requires=postgresql.service\` but has no After=. postgresql takes 10 seconds to start. What can go wrong?
 A: Both start **in parallel**: Requires= pulls postgresql in but does not order them, so the service may try to connect before the database is ready. Add \`After=postgresql.service\`.
-Q: What is the difference between \`Wants=\` and \`Requires=\` when the other unit fails to start?
+Q: What's the difference between \`Wants=\` and \`Requires=\` when the other unit fails to start?
 A: With Wants=, this unit **continues**; with Requires=, it fails (and stops if the other stops).
 :::
 
 ### enable vs start, and masks
-- \`start\` / \`stop\`: affects **now**.
-- \`enable\` / \`disable\`: affects the **next boot** (creates or removes the \`WantedBy\` symlink).
-- A service can be running but disabled (the ssh-monday-reboot ticket) or enabled but failed.
-- \`mask\` makes a unit impossible to start (symlink to \`/dev/null\`); \`unmask\` removes that.
+- \`start\` / \`stop\`: these affect the service **now**.
+- \`enable\` / \`disable\`: these affect the **next boot**. They create or remove the \`WantedBy\` symlink.
+- Because the two are independent, a service can be running but disabled (the ssh-monday-reboot ticket), or enabled but failed.
+- \`mask\` makes a unit impossible to start, by turning it into a symlink to \`/dev/null\`. \`unmask\` removes that.
 
 :::practice
-Q: You must stop a service now and make sure nobody, not even another unit, can start it again. Which commands?
+Q: You must stop a service now and make sure nobody, not even another unit, can start it again. Which commands do you use?
 A: \`systemctl stop X\` and \`systemctl mask X\` (mask links it to /dev/null; \`disable\` alone would still let another unit or an admin start it).
 Q: A unit shows \`enabled\` and \`failed\`. What will happen at the next reboot?
 A: systemd will **try to start it** (it is enabled), and it will probably fail again unless the cause is fixed.
 :::
 
 ### The journal
-\`systemd-journald\` collects kernel messages, the stdout/stderr of every service, and anything sent to syslog. Each entry carries the unit, PID, priority (0 emerg … 3 err … 4 warning … 6 info … 7 debug, the syslog severities) and boot ID, which makes \`journalctl -u ssh -b -p err\` possible. **rsyslog**, when installed, copies messages into the classic text files in \`/var/log\`.
+\`systemd-journald\` collects kernel messages, the stdout/stderr of every service, and anything sent to syslog. Each entry carries the unit, the PID, the priority (0 emerg … 3 err … 4 warning … 6 info … 7 debug, which are the syslog severities) and the boot ID. Those fields are what make a query like \`journalctl -u ssh -b -p err\` possible. When **rsyslog** is installed, it copies messages into the classic text files in \`/var/log\`.
 
-> Simulated (Debian 12, systemd 252): \`systemctl\` (status, start, stop, restart, reload, enable, disable, is-active, is-enabled, is-failed, list-units, --failed, cat, list-dependencies, show, daemon-reload, mask, unmask) and \`journalctl\` for the lab's services. Not simulated: \`systemctl edit\` and \`get-default\`.
+> The lab simulates Debian 12 with systemd 252. You can use \`systemctl\` (status, start, stop, restart, reload, enable, disable, is-active, is-enabled, is-failed, list-units, --failed, cat, list-dependencies, show, daemon-reload, mask, unmask) and \`journalctl\` for the lab's services. Not simulated: \`systemctl edit\` and \`get-default\`.
 
 :::practice
 Q: Which priority numbers does \`journalctl -p warning\` show?
 A: 0 to 4: emerg, alert, crit, err and **warning**.
-Q: Where does the output a service prints on stdout end up?
+Q: Where does the output that a service prints on stdout end up?
 A: In the **journal** (journald collects every service's stdout/stderr), readable with \`journalctl -u UNIT\`.
 :::
 `,
 
   internals: `
 ### Where unit files come from (search path and precedence)
-systemd looks for a unit in several directories; **the first one found wins**, and drop-ins from all of them are merged:
-1. \`/etc/systemd/system/\`: the administrator's units and overrides (highest precedence).
-2. \`/run/systemd/system/\`: runtime units, lost at reboot (transient units from \`systemd-run\`).
-3. \`/lib/systemd/system/\` = \`/usr/lib/systemd/system/\`: vendor units installed by packages. On **merged-/usr** systems (Debian 12 new installs, Ubuntu, RHEL) \`/lib\` is a symlink to \`/usr/lib\`, so these are one directory. Debian 12 packages still install into \`/lib/systemd/system\`, which is why the lab shows \`Loaded: loaded (/lib/systemd/system/ssh.service; ...)\`; RHEL shows \`/usr/lib/systemd/system/sshd.service\`.
-4. \`/run/systemd/generator.late/\`: units created by generators, lowest precedence, so a real unit file always beats a generated one.
+systemd looks for a unit in several directories. **The first one found wins**, and drop-ins from all of them are merged. Here's the order:
+1. \`/etc/systemd/system/\`: the administrator's units and overrides. This has the highest precedence.
+2. \`/run/systemd/system/\`: runtime units, which are lost at reboot (for example transient units from \`systemd-run\`).
+3. \`/lib/systemd/system/\` = \`/usr/lib/systemd/system/\`: vendor units installed by packages. Why two names? On **merged-/usr** systems (Debian 12 new installs, Ubuntu, RHEL) \`/lib\` is a symlink to \`/usr/lib\`, so these are one directory. Debian 12 packages still install into \`/lib/systemd/system\`, which is why the lab shows \`Loaded: loaded (/lib/systemd/system/ssh.service; ...)\`. RHEL shows \`/usr/lib/systemd/system/sshd.service\`.
+4. \`/run/systemd/generator.late/\`: units created by generators. This has the lowest precedence, so a real unit file always beats a generated one.
 
-\`systemctl cat <unit>\` prints the winning file with its path as a comment, and \`systemd-delta\` lists every overridden, extended and masked unit on the system.
+How do you find out which file won? \`systemctl cat <unit>\` prints the winning file with its path as a comment. And \`systemd-delta\` lists every overridden, extended and masked unit on the system.
 
 :::practice
-Q: A package update changed /lib/systemd/system/nginx.service, but nginx keeps its old behaviour. You find a full copy in /etc/systemd/system/nginx.service. Why?
+Q: A package update changed /lib/systemd/system/nginx.service, but nginx keeps its old behaviour. You find a full copy in /etc/systemd/system/nginx.service. Why does that explain it?
 A: The copy in **/etc/systemd/system** wins over the vendor file, so the package's change is ignored. Prefer drop-ins over full copies.
-Q: Which command shows the file systemd actually uses for a unit, with its path?
+Q: Which command shows you the file systemd actually uses for a unit, with its path?
 A: \`systemctl cat UNIT\` (and \`systemd-delta\` lists all overridden units).
 :::
 
 ### Drop-ins
-To change a few settings of a vendor unit without copying it, create a **drop-in**:
+Say you want to change a few settings of a vendor unit, but you don't want to copy the whole file. For that you create a **drop-in**:
 \`\`\`
 sudo systemctl edit nginx
 # opens /etc/systemd/system/nginx.service.d/override.conf
@@ -287,19 +289,21 @@ sudo systemctl edit nginx
 Restart=on-failure
 RestartSec=5s
 \`\`\`
-\`systemctl edit\` runs \`daemon-reload\` for you when you save; if you write \`/etc/systemd/system/<unit>.d/*.conf\` by hand you must run \`sudo systemctl daemon-reload\` yourself, then restart the service. Settings that can appear several times (\`ExecStart=\`, \`ExecStartPre=\`, \`After=\`) **accumulate**; to replace \`ExecStart\`, first clear it with an empty \`ExecStart=\` line.
+\`systemctl edit\` runs \`daemon-reload\` for you when you save. If you write \`/etc/systemd/system/<unit>.d/*.conf\` by hand, you must run \`sudo systemctl daemon-reload\` yourself, and then restart the service.
+
+There's one detail to watch. Settings that can appear several times (\`ExecStart=\`, \`ExecStartPre=\`, \`After=\`) **accumulate**: your line is added to the vendor's, it doesn't replace it. So to replace \`ExecStart\`, you first clear it with an empty \`ExecStart=\` line.
 
 :::practice
 Q: A hand-written drop-in sets \`ExecStart=/usr/local/bin/app --new\` and the service now fails with "more than one ExecStart= setting". Why, and how do you fix it?
 A: ExecStart= **accumulates**, so the unit now has two. Add an empty \`ExecStart=\` line first to clear the vendor value, then your new one.
-Q: You created /etc/systemd/system/app.service.d/limits.conf by hand. What two commands make it take effect?
+Q: You created /etc/systemd/system/app.service.d/limits.conf by hand. Which two commands make it take effect?
 A: \`systemctl daemon-reload\`, then \`systemctl restart app\`.
 :::
 
 ### Generators
-Generators are small programs systemd runs at boot and at every \`daemon-reload\` to translate other configuration into units:
+Generators are small programs. systemd runs them at boot and at every \`daemon-reload\`, and their job is to translate other configuration into units:
 - \`systemd-fstab-generator\`: each \`/etc/fstab\` line → a \`.mount\` unit.
-- \`systemd-sysv-generator\`: each \`/etc/init.d\` script without a native unit → a \`.service\` unit in \`/run/systemd/generator.late\`. In the lab, ns1's **isc-dhcp-server** (Debian 12 ships only an init script for it) is such a unit:
+- \`systemd-sysv-generator\`: each \`/etc/init.d\` script without a native unit → a \`.service\` unit in \`/run/systemd/generator.late\`. The lab has one of these. On ns1, **isc-dhcp-server** is such a unit, because Debian 12 ships only an init script for it. Here's what the generator produced:
 \`\`\`
 ns1# systemctl cat isc-dhcp-server
 # /run/systemd/generator.late/isc-dhcp-server.service
@@ -324,17 +328,17 @@ SuccessExitStatus=5 6
 ExecStart=/etc/init.d/isc-dhcp-server start
 ExecStop=/etc/init.d/isc-dhcp-server stop
 \`\`\`
-Note \`Restart=no\`: if dhcpd dies, nothing restarts it. \`systemctl status\` shows \`Loaded: loaded (/etc/init.d/isc-dhcp-server; generated)\`.
+Look at \`Restart=no\` in that output. It means that if dhcpd dies, nothing restarts it. You can also tell that the unit is generated from \`systemctl status\`, which shows \`Loaded: loaded (/etc/init.d/isc-dhcp-server; generated)\`.
 
 :::practice
 Q: You add a line to /etc/fstab. Which component turns it into a unit, and when?
 A: **systemd-fstab-generator** turns each fstab line into a .mount unit, at boot and at every \`daemon-reload\`.
-Q: Why is editing a file in /run/systemd/generator.late pointless?
+Q: Why is it pointless to edit a file in /run/systemd/generator.late?
 A: It is **regenerated** at every boot and daemon-reload. Change the source (the init script or fstab), or write a real unit or drop-in in /etc/systemd/system.
 :::
 
 ### Reading real units from the lab
-**ssh.service** (srv01, \`systemctl cat ssh\`):
+Let's read two real units and see what each line does. We'll start with **ssh.service** (srv01, \`systemctl cat ssh\`):
 \`\`\`
 [Unit]
 Description=OpenBSD Secure Shell server
@@ -358,13 +362,13 @@ RuntimeDirectoryMode=0755
 WantedBy=multi-user.target
 Alias=sshd.service
 \`\`\`
-- \`ExecStartPre=/usr/sbin/sshd -t\`: the config test runs before every start. If it fails (exit 255), the start fails.
-- \`ExecReload\` has two lines: test, then SIGHUP. A failed test aborts the reload and the old daemon keeps running.
-- \`Restart=on-failure\` + \`RestartPreventExitStatus=255\`: a crash is restarted, but a config error (exit 255) is not, because restarting cannot fix it.
+- \`ExecStartPre=/usr/sbin/sshd -t\`: the config test runs before every start. If the test fails (exit 255), the start fails too.
+- \`ExecReload\` has two lines: first the test, then SIGHUP. If the test fails, the reload is aborted and the old daemon keeps running.
+- \`Restart=on-failure\` + \`RestartPreventExitStatus=255\`: a crash gets restarted, but a config error (exit 255) doesn't. That makes sense, because restarting can't fix a config error.
 - \`EnvironmentFile=-/etc/default/ssh\`: the leading \`-\` means "ignore if missing".
 - \`Type=notify\`: systemd waits until sshd reports "ready" through sd_notify.
 
-**nftables.service** (\`systemctl cat nftables\`): \`Type=oneshot\` + \`RemainAfterExit=yes\` (runs \`nft -f /etc/nftables.conf\` once, then shows \`active (exited)\`), \`DefaultDependencies=no\`, \`Before=network-pre.target\`, \`WantedBy=sysinit.target\`, \`ExecReload=/usr/sbin/nft -f /etc/nftables.conf\` and \`ExecStop=/usr/sbin/nft flush ruleset\`. So \`systemctl stop nftables\` **removes the whole firewall**.
+The second one is **nftables.service** (\`systemctl cat nftables\`). It has \`Type=oneshot\` + \`RemainAfterExit=yes\` (it runs \`nft -f /etc/nftables.conf\` once and then shows \`active (exited)\`), \`DefaultDependencies=no\`, \`Before=network-pre.target\`, \`WantedBy=sysinit.target\`, \`ExecReload=/usr/sbin/nft -f /etc/nftables.conf\` and \`ExecStop=/usr/sbin/nft flush ruleset\`. Read that last one again. It means \`systemctl stop nftables\` **removes the whole firewall**.
 
 :::practice
 Q: ssh.service has \`Restart=on-failure\` and \`RestartPreventExitStatus=255\`. sshd exits with 255 because of a configuration error. Does systemd restart it?
@@ -385,25 +389,27 @@ A: Ignore the file if it is **missing**, instead of failing the start.
 :::practice
 Q: A custom service with Type=simple has a wrong path in ExecStart. Does \`systemctl start\` report the error?
 A: Not reliably: with simple, systemd considers the service started as soon as it forks. With **Type=exec** the start itself fails with 203/EXEC, which is easier to notice.
-Q: Which Type makes systemd wait until the service reports that it is ready?
+Q: Which Type makes systemd wait until the service reports that it's ready?
 A: **notify** (the service sends READY=1 through sd_notify).
 :::
 
 ### Restart policy and start limits
-\`Restart=\` (no, on-success, on-failure, on-abnormal, on-abort, always) decides whether systemd restarts a service after its main process ends; \`RestartSec=\` waits in between (default 100 ms). To stop endless loops, \`StartLimitIntervalSec=10s\` and \`StartLimitBurst=5\` (defaults) make systemd give up: "Start request repeated too quickly", unit \`failed\`, until \`systemctl reset-failed\`.
+\`Restart=\` (no, on-success, on-failure, on-abnormal, on-abort, always) decides whether systemd restarts a service after its main process ends. \`RestartSec=\` is how long it waits in between (default 100 ms).
+
+What stops a broken service from restarting forever? Two more settings: \`StartLimitIntervalSec=10s\` and \`StartLimitBurst=5\` (these are the defaults). When that limit is hit, systemd gives up. You'll see "Start request repeated too quickly", and the unit stays \`failed\` until you run \`systemctl reset-failed\`.
 
 :::practice
-Q: A service with Restart=always crashes 6 times in 10 seconds. What does systemd do, and how do you let it try again after fixing the cause?
+Q: A service with Restart=always crashes 6 times in 10 seconds. What does systemd do, and how do you let it try again after you've fixed the cause?
 A: It hits the start limit (default 5 starts in 10 s), stops retrying and marks the unit **failed** ("Start request repeated too quickly"). After the fix: \`systemctl reset-failed UNIT\`, then start it.
 Q: Why can an automatic restart policy hide a real problem?
 A: Users only see short gaps while systemd restarts the crashing service. Unless someone reads the journal, nobody looks for the cause until the start limit is hit.
 :::
 
 ### Exit codes you will see in systemctl status
-- \`status=0/SUCCESS\`; \`status=1/FAILURE\` and \`status=255/EXCEPTION\`: the program itself exited with that code (read its message).
-- \`status=203/EXEC\`: systemd could not execute ExecStart (wrong path, not executable, missing interpreter, SELinux).
-- \`status=217/USER\`: \`User=\` does not exist. \`status=200/CHDIR\`: \`WorkingDirectory=\` is missing.
-- \`code=killed, signal=KILL\` / \`signal=SEGV\`: killed (OOM killer, timeout) or crashed.
+- \`status=0/SUCCESS\`; \`status=1/FAILURE\` and \`status=255/EXCEPTION\`: the program itself exited with that code, so read its message.
+- \`status=203/EXEC\`: here the program never ran. systemd could not execute ExecStart (wrong path, not executable, missing interpreter, SELinux).
+- \`status=217/USER\`: the account in \`User=\` does not exist. \`status=200/CHDIR\`: the directory in \`WorkingDirectory=\` is missing.
+- \`code=killed, signal=KILL\` / \`signal=SEGV\`: the process was killed (OOM killer, timeout) or it crashed.
 
 :::practice
 Q: \`systemctl status\` shows \`status=200/CHDIR\`. What do you check?
@@ -413,23 +419,25 @@ A: No. It **crashed** (segmentation fault) and was killed by the kernel; look at
 :::
 
 ### journald: where logs live and how to query them
-- **Volatile** journal: \`/run/log/journal\` (tmpfs, lost at reboot). **Persistent**: \`/var/log/journal\`. With the default \`Storage=auto\`, journald uses /var/log/journal **only if that directory exists**. Debian 11+ and Ubuntu create it (persistent by default; Debian 12 therefore no longer installs rsyslog). On RHEL check \`ls /var/log/journal\` and \`journalctl --list-boots\`; RHEL also keeps text logs through rsyslog.
-- Priorities are syslog severities: 0 emerg, 1 alert, 2 crit, 3 err, 4 warning, 5 notice, 6 info, 7 debug. \`-p err\` shows 0–3.
+- The journal can be stored in two places. The **Volatile** journal is in \`/run/log/journal\` (tmpfs, lost at reboot). The **Persistent** one is in \`/var/log/journal\`. With the default \`Storage=auto\`, journald uses /var/log/journal **only if that directory exists**. Debian 11+ and Ubuntu create it, so there the journal is persistent by default (and that's why Debian 12 no longer installs rsyslog). On RHEL, check with \`ls /var/log/journal\` and \`journalctl --list-boots\`. RHEL also keeps text logs through rsyslog.
+- Priorities are the syslog severities: 0 emerg, 1 alert, 2 crit, 3 err, 4 warning, 5 notice, 6 info, 7 debug. A priority filter includes everything more severe, so \`-p err\` shows 0–3.
 - Useful options: \`-u UNIT\`, \`-b\` (this boot; \`-b -1\` previous), \`-p err\`, \`-f\` (follow), \`-x\` (add explanations), \`-e\` (jump to end), \`-n 50\`, \`--since "2026-10-19 07:00"\` / \`"10 min ago"\`, \`-k\` (kernel only), \`-t sshd\` (by syslog identifier), \`-g PATTERN\`, \`-o json-pretty\` (all fields).
-- **rsyslog** reads from the journal (imjournal on RHEL, \`/dev/log\` forwarding on Debian) and writes \`/var/log/syslog\` + \`/var/log/auth.log\` (Debian/Ubuntu) or \`/var/log/messages\` + \`/var/log/secure\` (RHEL). Use it for text files and remote syslog forwarding.
+- **rsyslog** reads from the journal (imjournal on RHEL, \`/dev/log\` forwarding on Debian) and writes \`/var/log/syslog\` + \`/var/log/auth.log\` (Debian/Ubuntu) or \`/var/log/messages\` + \`/var/log/secure\` (RHEL). You use it when you need text files or remote syslog forwarding.
 
 :::practice
-Q: After a reboot, \`journalctl -b -1\` says there is no previous boot. Why, on a server where /var/log/journal does not exist?
+Q: After a reboot, \`journalctl -b -1\` says there is no previous boot. Why does that happen on a server where /var/log/journal doesn't exist?
 A: With \`Storage=auto\` the journal is **volatile** (/run/log/journal) when /var/log/journal does not exist, so earlier boots are lost. Create the directory to make it persistent.
-Q: Which command shows only kernel messages from the current boot?
+Q: Which command shows only the kernel messages from the current boot?
 A: \`journalctl -k\` (it implies the current boot; add \`-b -1\` for the previous one).
 :::
 
 ### What \`systemctl restart\` actually does (failure path)
-Use the sequence diagram below: systemctl asks PID 1 over D-Bus; PID 1 stops the main process, runs ExecStartPre, records the exit code, logs "Failed with result 'exit-code'", and tells systemctl "Job for ssh.service failed". The program's own error message goes to the **journal**, never to your terminal. That is why the first reflex after any failed systemctl command is \`systemctl status\` and \`journalctl -xeu <unit>\`.
+Follow the sequence diagram below as we go through it. systemctl asks PID 1 over D-Bus. PID 1 stops the main process, runs ExecStartPre, records the exit code, logs "Failed with result 'exit-code'", and tells systemctl "Job for ssh.service failed".
+
+Notice what you didn't get on your terminal: the reason. The program's own error message goes to the **journal**, never to your terminal. That is why the first reflex after any failed systemctl command is \`systemctl status\` and \`journalctl -xeu <unit>\`.
 
 :::practice
-Q: \`systemctl restart app\` prints "Job for app.service failed". Where is the program's actual error message?
+Q: \`systemctl restart app\` prints "Job for app.service failed". Where do you find the program's actual error message?
 A: In the **journal**, never on your terminal: \`systemctl status app\` and \`journalctl -xeu app\`.
 Q: Through which channel does systemctl ask PID 1 to restart a unit?
 A: **D-Bus**. PID 1 does the work and reports the job result back.
@@ -500,51 +508,51 @@ A: **D-Bus**. PID 1 does the work and reports the job result back.
 ### Linux filesystem reference: where things live
 | Path | What lives there | Notes |
 |---|---|---|
-| \`/etc/\` | Host-specific configuration, edited by administrators | Back it up; keep it in version control. Package defaults you changed are kept on upgrade (dpkg asks). |
-| \`/var/log/\` | Text logs (rsyslog, nginx, apt) and \`/var/log/journal\` | Rotated by logrotate; fills disks if a service logs in a loop. |
-| \`/var/lib/\` | Persistent service state: \`/var/lib/dhcp/dhcpd.leases\`, \`/var/lib/docker\`, \`/var/lib/bind\` | Not configuration: do not edit while the service runs. |
-| \`/run/\` | Runtime state on tmpfs: PID files, sockets, generated units, \`/run/systemd/resolve/\` | Recreated at every boot; never put configuration here. |
-| \`/usr/lib/systemd/system/\` (= \`/lib/systemd/system/\`) | Vendor unit files from packages | Do not edit; overridden by /etc. |
+| \`/etc/\` | Host-specific configuration, edited by administrators | Back it up, and keep it in version control. Package defaults you changed are kept on upgrade (dpkg asks). |
+| \`/var/log/\` | Text logs (rsyslog, nginx, apt) and \`/var/log/journal\` | Rotated by logrotate. It fills disks if a service logs in a loop. |
+| \`/var/lib/\` | Persistent service state: \`/var/lib/dhcp/dhcpd.leases\`, \`/var/lib/docker\`, \`/var/lib/bind\` | This isn't configuration, so don't edit it while the service runs. |
+| \`/run/\` | Runtime state on tmpfs: PID files, sockets, generated units, \`/run/systemd/resolve/\` | Recreated at every boot, so never put configuration here. |
+| \`/usr/lib/systemd/system/\` (= \`/lib/systemd/system/\`) | Vendor unit files from packages | Don't edit these. They're overridden by /etc. |
 | \`/etc/systemd/system/\` | Your units, drop-ins (\`<unit>.d/\`), enablement symlinks (\`*.wants/\`) | Highest precedence. |
 | \`/etc/network/interfaces\` | ifupdown network configuration (Debian, **the lab**) | Applied by networking.service (\`ifup -a\`). |
-| \`/etc/NetworkManager/\` | NetworkManager config; profiles in \`system-connections/*.nmconnection\` (RHEL 9, Ubuntu desktop) | Manage with nmcli; files must be 0600 root. |
+| \`/etc/NetworkManager/\` | NetworkManager config; profiles in \`system-connections/*.nmconnection\` (RHEL 9, Ubuntu desktop) | Manage it with nmcli. The files must be 0600 root. |
 | \`/etc/netplan/*.yaml\` | Netplan (Ubuntu): generates networkd or NetworkManager config in /run | Apply with \`netplan try\`/\`apply\`. |
 | \`/etc/ssh/\` | sshd_config, sshd_config.d/, host keys, ssh_config | Validate with \`sshd -t\`. |
 | \`/etc/resolv.conf\` | DNS servers and search domains for the resolver | Often a **generated file or symlink**: see below. |
 | \`/etc/hosts\` | Static name-to-address entries, checked before DNS | A stale line overrides DNS silently (net-hosts-override ticket). |
 | \`/etc/nsswitch.conf\` | Order of name sources: \`hosts: files dns\` | Decides whether /etc/hosts or DNS wins. |
 | \`/etc/pam.d/\` | PAM stacks per service (sshd, sudo, login) | A broken line can block every login. |
-| \`/etc/fstab\` | Filesystems mounted at boot (turned into .mount units) | A bad line can stop the boot: test with \`findmnt --verify\`. |
-| \`/etc/sudoers\`, \`/etc/sudoers.d/\` | Who may run what with sudo | Edit only with \`visudo\` / \`visudo -f\`; a syntax error disables sudo. |
+| \`/etc/fstab\` | Filesystems mounted at boot (turned into .mount units) | A bad line can stop the boot, so test with \`findmnt --verify\`. |
+| \`/etc/sudoers\`, \`/etc/sudoers.d/\` | Who may run what with sudo | Edit only with \`visudo\` / \`visudo -f\`, because a syntax error disables sudo. |
 
 :::practice
-Q: A colleague wants to edit /var/lib/dhcp/dhcpd.leases to "free" an address while dhcpd runs. Why is that a bad idea?
+Q: A colleague wants to edit /var/lib/dhcp/dhcpd.leases to "free" an address while dhcpd is running. Why is that a bad idea?
 A: /var/lib holds a service's **runtime state**, not configuration. The daemon rewrites the file and may overwrite or be confused by the edit; stop the service first, or use the service's own tools.
 Q: You put a custom configuration file in /run/myapp/ and it disappeared after a reboot. Why?
 A: **/run** is a tmpfs recreated at every boot. Configuration belongs in **/etc**.
 :::
 
 ### How to tell which file is authoritative
-Many files in /etc are **generated** by another program, and editing them directly is undone at the next DHCP renewal, network restart or reboot. Before editing, ask "who writes this file?":
-- \`ls -l /etc/resolv.conf\`: a **symlink** to \`../run/systemd/resolve/stub-resolv.conf\` means systemd-resolved owns it; to \`/run/NetworkManager/resolv.conf\` means NetworkManager. A regular file may still be rewritten by dhclient (DHCP hosts) or resolvconf.
-- **Read the header comment**: \`# Generated by NetworkManager\`, \`# This is /run/systemd/resolve/stub-resolv.conf managed by man:systemd-resolved(8). Do not edit.\`, \`# This file is generated from information provided by the datasource. Changes to it will not persist across an instance reboot.\` (cloud-init).
-- \`resolvectl status\` (systemd-resolved) and \`nmcli device show\` (NetworkManager) show the DNS servers actually in use; change them where they come from (netplan YAML, the NM connection profile, the DHCP server).
-- \`systemctl cat <unit>\` shows which unit file and drop-ins are in effect; \`systemd-delta\` lists overrides; \`systemd-analyze cat-config systemd/journald.conf\` shows a merged systemd config.
-- \`sshd -T\` shows sshd's effective settings after includes; \`nginx -T\` the same for nginx.
-- \`dpkg -S /lib/systemd/system/ssh.service\` (Debian/Ubuntu) or \`rpm -qf /usr/lib/systemd/system/sshd.service\` (RHEL) names the package that owns a file; a file owned by no package was created locally or by a script.
+Many files in /etc are **generated** by another program. If you edit one of them directly, your change is undone at the next DHCP renewal, network restart or reboot. So before you edit, ask "who writes this file?". Here are the ways to find out:
+- \`ls -l /etc/resolv.conf\`: check whether it's a **symlink**. If it points to \`../run/systemd/resolve/stub-resolv.conf\`, systemd-resolved owns it. If it points to \`/run/NetworkManager/resolv.conf\`, NetworkManager does. A regular file isn't automatically safe either: it may still be rewritten by dhclient (on DHCP hosts) or resolvconf.
+- **Read the header comment**. Generated files usually say so: \`# Generated by NetworkManager\`, \`# This is /run/systemd/resolve/stub-resolv.conf managed by man:systemd-resolved(8). Do not edit.\`, \`# This file is generated from information provided by the datasource. Changes to it will not persist across an instance reboot.\` (cloud-init).
+- \`resolvectl status\` (systemd-resolved) and \`nmcli device show\` (NetworkManager) show the DNS servers that are actually in use. Change them at the place they come from (the netplan YAML, the NM connection profile, the DHCP server).
+- \`systemctl cat <unit>\` shows which unit file and drop-ins are in effect. \`systemd-delta\` lists the overrides, and \`systemd-analyze cat-config systemd/journald.conf\` shows a merged systemd config.
+- \`sshd -T\` shows sshd's effective settings after includes, and \`nginx -T\` does the same for nginx.
+- \`dpkg -S /lib/systemd/system/ssh.service\` (Debian/Ubuntu) or \`rpm -qf /usr/lib/systemd/system/sshd.service\` (RHEL) names the package that owns a file. If no package owns it, the file was created locally or by a script.
 - \`nmcli\`, \`networkctl\` and \`netplan get\` tell you which network manager is in charge (netops lesson).
 
-> **Why editing /etc/resolv.conf can be undone.** On Ubuntu, /etc/resolv.conf is a symlink to a file systemd-resolved writes in /run, so your edit either fails or is replaced within seconds. On RHEL/desktop systems NetworkManager rewrites it whenever a connection comes up. On a Debian DHCP client (ws02 in the lab) dhclient rewrites it at every lease renewal. Only on a host with a static, unmanaged regular file (ws01, srv01 in the lab) is editing it directly the correct fix.
+> **Why editing /etc/resolv.conf can be undone.** It depends on the system. On Ubuntu, /etc/resolv.conf is a symlink to a file that systemd-resolved writes in /run, so your edit either fails or is replaced within seconds. On RHEL/desktop systems, NetworkManager rewrites it whenever a connection comes up. On a Debian DHCP client (ws02 in the lab), dhclient rewrites it at every lease renewal. Only on a host with a static, unmanaged regular file (ws01, srv01 in the lab) is editing it directly the correct fix.
 
 :::practice
-Q: /etc/resolv.conf on a RHEL 9 server starts with \`# Generated by NetworkManager\`. Where do you change the DNS server so that it sticks?
+Q: /etc/resolv.conf on a RHEL 9 server starts with \`# Generated by NetworkManager\`. Where do you change the DNS server so that the change sticks?
 A: In the **NetworkManager connection profile**: \`nmcli connection modify PROFILE ipv4.dns ADDRESS\`, then \`nmcli connection up PROFILE\`.
 Q: Which command tells you which package owns /lib/systemd/system/nginx.service on Debian?
 A: \`dpkg -S /lib/systemd/system/nginx.service\` (on RHEL: \`rpm -qf FILE\`).
 :::
 
 ### Unit file directives
-The table below explains the directives you will read and write most often in \`[Unit]\`, \`[Service]\` and \`[Install]\`. "Compiled default" is systemd's built-in value when the directive is absent.
+The table below explains the directives you'll read and write most often in \`[Unit]\`, \`[Service]\` and \`[Install]\`. One column needs a word of explanation: "Compiled default" is systemd's built-in value, the one that applies when the directive is absent.
 `,
 
   configFiles: [
@@ -593,33 +601,33 @@ The table below explains the directives you will read and write most often in \`
 
   operateIntro: `
 ### Unit names differ between distributions
-On Debian/Ubuntu the unit is \`ssh.service\`, with \`Alias=sshd.service\`, so \`systemctl status sshd\` also works there and shows "ssh.service". On RHEL it is \`sshd.service\` and \`ssh\` does not exist ("Unit ssh.service could not be found."). The same trap exists for apache2/httpd, bind9/named, isc-dhcp-server/dhcpd.
+The same service can have a different unit name depending on the distribution. Take SSH. On Debian/Ubuntu the unit is \`ssh.service\`, with \`Alias=sshd.service\`, so \`systemctl status sshd\` also works there and shows "ssh.service". On RHEL it's \`sshd.service\`, and \`ssh\` doesn't exist ("Unit ssh.service could not be found."). You'll run into the same trap with apache2/httpd, bind9/named and isc-dhcp-server/dhcpd.
 
 :::practice
 Q: On a RHEL server, \`systemctl status ssh\` says "Unit ssh.service could not be found". Is sshd missing?
 A: Probably not: on RHEL the unit is **sshd.service**. Try \`systemctl status sshd\`.
-Q: Which unit runs the web server Apache on Debian, and which on RHEL?
+Q: Which unit runs the web server Apache on Debian, and which one on RHEL?
 A: **apache2.service** on Debian/Ubuntu, **httpd.service** on RHEL.
 :::
 
 `,
   troubleshootingIntro: `
 ### A method for "the service does not work"
-When a service misbehaves, it is tempting to restart it and hope. Restarting sometimes helps (a hung process), but if the cause is a bad configuration file, a missing dependency or a port already in use, the service will fail again, and you will have learned nothing. Find out **why** first:
+When a service misbehaves, it's tempting to restart it and hope. Sometimes a restart does help (a hung process, for example). But what if the cause is a bad configuration file, a missing dependency or a port that's already in use? Then the service will fail again, and you'll have learned nothing. So find out **why** first. Here's the method:
 
-1. **Use the right unit name** (ssh or sshd? apache2 or httpd?) and run \`systemctl status <unit>\`. Read two lines: **Loaded** (which unit file, and is it enabled at boot?) and **Active** (running, exited, dead or failed, and since when).
-2. **Read the program's own message**: \`journalctl -u <unit> -b\` (this unit's log since boot) or \`journalctl -xeu <unit>\` (the end of the log, with explanations). systemd's own lines tell you **which step** failed (ExecStartPre, the main process, a dependency); the program's lines tell you **why** (which file, which line, which port).
-3. **Check the configuration with the program's own checker** before restarting: \`sshd -t\`, \`nginx -t\`, \`dhcpd -t\`, \`named-checkconf\`. They point to the exact line, and running them first means a restart cannot take the service down.
+1. **Use the right unit name** (ssh or sshd? apache2 or httpd?) and run \`systemctl status <unit>\`. Read two lines in the output: **Loaded** (which unit file is it, and is it enabled at boot?) and **Active** (running, exited, dead or failed, and since when).
+2. **Read the program's own message**: \`journalctl -u <unit> -b\` (this unit's log since boot) or \`journalctl -xeu <unit>\` (the end of the log, with explanations). You'll see two kinds of lines there. systemd's own lines tell you **which step** failed (ExecStartPre, the main process, a dependency). The program's lines tell you **why** (which file, which line, which port).
+3. **Check the configuration with the program's own checker** before you restart: \`sshd -t\`, \`nginx -t\`, \`dhcpd -t\`, \`named-checkconf\`. They point to the exact line. And because you run them first, a restart can't take the service down.
 4. **Check dependencies and boot behaviour**: \`systemctl list-dependencies\` (what it needs), \`systemctl is-enabled\` (will it start at boot?), \`systemctl --failed\` (what else failed), \`journalctl -b -p err\` (all errors since boot).
-5. **Check that it actually serves**: \`ss -tlnp\` shows whether it listens, and on which address and port; then test from a real client. "active (running)" is not the same as "reachable".
-6. **Fix it in the saved configuration** (the config file, a drop-in file, \`systemctl enable\`), not with a temporary workaround, and prove that it survives a reboot.
+5. **Check that it actually serves**: \`ss -tlnp\` shows whether it listens, and on which address and port. Then test from a real client. "active (running)" is not the same as "reachable".
+6. **Fix it in the saved configuration** (the config file, a drop-in file, \`systemctl enable\`), not with a temporary workaround. Then prove that the fix survives a reboot.
 
-The tickets below practise this on the lab: a configuration typo that makes ExecStartPre fail, a service that was disabled and did not come back after a reboot, a stopped nginx, an isc-dhcp-server whose /etc/default file names an interface that does not exist, and a DNS zone error that takes named down.
+The tickets below let you practise this method on the lab. You'll get a configuration typo that makes ExecStartPre fail, a service that was disabled and didn't come back after a reboot, a stopped nginx, an isc-dhcp-server whose /etc/default file names an interface that doesn't exist, and a DNS zone error that takes named down.
 
 :::practice
-Q: \`systemctl status nginx\` shows \`Active: active (running)\`, but clients cannot connect. Which step of the method do you go to next?
+Q: \`systemctl status nginx\` shows \`Active: active (running)\`, but clients can't connect. Which step of the method do you go to next?
 A: Step 5, **does it actually serve**: \`ss -tlnp\` (is it listening, on which address and port?) and a test from a real client. "running" is not the same as "reachable".
-Q: Why run \`nginx -t\` before \`systemctl restart nginx\` rather than after?
+Q: Why do you run \`nginx -t\` before \`systemctl restart nginx\` rather than after?
 A: If the configuration is broken, the restart would stop nginx and fail to start it again. Testing first catches configuration errors before anything stops; other start failures (a port already in use, an unreadable file) are still possible, which is why a **reload**, which keeps the old workers, is the gentler choice.
 :::
 

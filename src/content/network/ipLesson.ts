@@ -5,16 +5,16 @@ export const IP_LESSON: Lesson = {
   moduleId: 'A',
   title: 'IP networking: addressing, ARP and routing',
   level: 'beginner',
-  summary: 'How a host decides where to send a packet, how it finds the next hop on the wire, and how routers move packets between networks, hop by hop, in both directions.',
+  summary: 'How your computer decides where to send a packet, how it finds the next hop on the wire, and how routers then move that packet between networks, hop by hop, in both directions.',
   concepts: ['net.cidr', 'net.arp', 'net.routing', 'net.icmp'],
 
   what: `
-Data travels between computers as **IP packets**: small chunks of data, each labelled with the sender's and the receiver's address. When something "can't connect", the cause is very often here: a wrong address, a missing gateway, a router that does not forward, or a server that cannot send its reply back.
+Data travels between computers as **IP packets**. A packet is a small chunk of data, and each one is labelled with the sender's address and the receiver's address. When you hear that something "can't connect", the cause is very often down here: a wrong address, a missing gateway, a router that doesn't forward, or a server that can't send its reply back.
 
-> IPv6 uses the same logic with longer addresses and Neighbor Discovery instead of ARP: see the [IPv6 lesson](#/lesson/ipv6/what). Ports, TCP and DNS, the next layer up, are in [Transport and DNS](#/lesson/transport/what).
+> IPv6 uses the same logic with longer addresses, and with Neighbor Discovery instead of ARP: see the [IPv6 lesson](#/lesson/ipv6/what). Ports, TCP and DNS sit one layer further up, and you'll find them in [Transport and DNS](#/lesson/transport/what).
 
 ### The layers involved
-Network communication is described in **layers**. Each layer has one job and relies on the layer below it:
+We describe network communication in **layers**. Each layer has one job, and it relies on the layer below to do its own job:
 
 | Layer (TCP/IP) | OSI number | What travels | Addressed by | Examples |
 |---|---|---|---|---|
@@ -24,132 +24,132 @@ Network communication is described in **layers**. Each layer has one job and rel
 | Link | 2 | frame | MAC addresses | Ethernet, ARP, VLAN tags |
 | Physical | 1 | bits | — | copper, fibre, radio |
 
-**Encapsulation**: each layer wraps the data from the layer above it. An HTTP request travels inside a TCP segment, inside an IP packet, inside an Ethernet frame.
+The layers fit together through **encapsulation**: each layer wraps the data it gets from the layer above. So an HTTP request travels inside a TCP segment, which travels inside an IP packet, which travels inside an Ethernet frame.
 
-This lesson covers layers 2 and 3. **Switches** only look at layer 2 (MAC addresses) and move frames within one local network. **Routers** look at layer 3 (IP addresses) and move packets between networks, building a new layer 2 frame for each hop.
+In this lesson we stay on layers 2 and 3. **Switches** only look at layer 2 (MAC addresses), and they move frames around inside one local network. **Routers** look at layer 3 (IP addresses) and move packets between networks. To do that, a router builds a new layer 2 frame for each hop.
 
 :::practice
-Q: A switch receives a frame. Which address does it look at to decide where to send it, and which layer is that?
-A: The **destination MAC address**, layer 2 (link). A switch does not look at IP addresses.
-Q: Put these from the innermost to the outermost: Ethernet frame, HTTP request, IP packet, TCP segment.
-A: HTTP request → TCP segment → IP packet → Ethernet frame. Each layer wraps the one above it.
+Q: A switch receives a frame. Which address does it look at to decide where to send the frame, and which layer does that address belong to?
+A: It looks at the **destination MAC address**, which is layer 2 (link). A switch doesn't look at IP addresses at all.
+Q: Put these in order from the innermost to the outermost: Ethernet frame, HTTP request, IP packet, TCP segment.
+A: HTTP request → TCP segment → IP packet → Ethernet frame. Each layer wraps the one above it, so the application's data ends up in the middle.
 :::
 `,
 
   internals: `
 ### IPv4 addresses and prefixes
-An IPv4 address is a 32-bit number, normally written as four numbers from 0 to 255 separated by dots, for example 10.0.10.25. Each of the four numbers is called an **octet** (8 bits).
+An IPv4 address is a 32-bit number. You'll normally see it written as four numbers from 0 to 255 separated by dots, for example 10.0.10.25. Each of those four numbers is called an **octet**, because it holds 8 bits.
 
-An address on its own is not enough. The computer also needs to know which part of the address names the **network** and which part names the individual **host** (the computer) on that network. The **prefix length** says this. In 10.0.10.25/24, the "/24" means the first 24 bits (the first three octets, 10.0.10) are the network part, and the last octet (25) identifies the host. The same information is sometimes written as a **subnet mask**: /24 is 255.255.255.0.
+An address on its own isn't enough, though. The computer also needs to know which part of the address names the **network** and which part names the individual **host** (the computer) on that network. That's the job of the **prefix length**. Take 10.0.10.25/24: the "/24" means the first 24 bits (the first three octets, 10.0.10) are the network part, and the last octet (25) identifies the host. You'll sometimes see the same information written as a **subnet mask** instead: /24 is 255.255.255.0.
 
-For 10.0.10.25/24:
+So for 10.0.10.25/24:
 - the network is **10.0.10.0/24**,
-- the **broadcast address** (a special address meaning "everyone on this network") is 10.0.10.255,
+- the **broadcast address** (a special address that means "everyone on this network") is 10.0.10.255,
 - the usable host addresses are 10.0.10.1 to 10.0.10.254.
 
-A few rules of thumb:
-- A shorter prefix means a bigger network: /23 has 512 addresses (two /24s), /16 has 65 536.
-- A host treats every address inside its own prefix as **on-link**: it believes it can reach that address directly, without a router.
-- That is why a wrong prefix is a routing problem, not a cosmetic one. Too short (for example /16 instead of /24) and the host tries to reach remote computers directly and nothing answers. Too long and it sends local traffic to the router unnecessarily, or cannot reach some neighbours at all.
+Here are a few rules of thumb to keep in mind:
+- A shorter prefix means a bigger network: /23 has 512 addresses (that's two /24s), and /16 has 65 536.
+- A host treats every address inside its own prefix as **on-link**. In other words, it believes it can reach that address directly, without going through a router.
+- That's why a wrong prefix is a routing problem and not a cosmetic one. If it's too short (for example /16 instead of /24), the host tries to reach remote computers directly and nothing answers. If it's too long, the host sends local traffic to the router unnecessarily, or can't reach some of its neighbours at all.
 
 :::practice
-Q: A printer is configured as 192.168.7.40/24. Which part of the address is the network, and which addresses can its neighbours on the same network have?
-A: The first three octets name the network: **192.168.7.0/24**. Neighbours can use 192.168.7.1 to 192.168.7.254; .0 is the network address and .255 the broadcast address.
+Q: A printer is configured as 192.168.7.40/24. Which part of that address is the network, and which addresses can its neighbours on the same network have?
+A: The first three octets name the network, so it's **192.168.7.0/24**. Neighbours can use 192.168.7.1 to 192.168.7.254, because .0 is the network address and .255 is the broadcast address.
 Q: A laptop with 10.1.1.20 is accidentally set to /8 instead of /24. Which destinations does it now wrongly treat as on-link?
 A: Every address from 10.0.0.0 to 10.255.255.255. For all of them it sends ARP requests itself instead of using the gateway, so anything outside the real 10.1.1.0/24 network becomes unreachable.
 :::
 
 ### Working out any network by hand
-For a /24 the answer is easy to see, because the network ends at a dot. For other prefixes, use this method. It works for every IPv4 prefix. Example: **192.168.4.77/28**.
-1. **Count the host bits:** 32 − prefix length. For /28: 32 − 28 = **4** host bits.
-2. **Work out the block size:** 2 to the power of the host bits. 2⁴ = **16** addresses per network.
-3. **Find the network address:** networks start at multiples of the block size (in the last number: 0, 16, 32, 48, 64, 80 …). Take the largest multiple that is not bigger than the host's number: 77 → **64**. The network is **192.168.4.64/28**.
-4. **Find the broadcast address:** the next network starts at 64 + 16 = 80, so the broadcast address is the one just before it: **192.168.4.79**.
-5. **Count the usable host addresses:** the block size minus 2, because the network address and the broadcast address cannot be given to a host. 16 − 2 = **14** (192.168.4.65 to .78).
+With a /24 you can see the answer straight away, because the network ends at a dot. For other prefixes you need a method, and the one below works for every IPv4 prefix. Let's use **192.168.4.77/28** as the example.
+1. **Count the host bits:** take 32 − prefix length. For /28 that's 32 − 28 = **4** host bits.
+2. **Work out the block size:** raise 2 to the power of the host bits. Here 2⁴ = **16** addresses per network.
+3. **Find the network address:** networks start at multiples of the block size (in the last number: 0, 16, 32, 48, 64, 80 …). Take the largest multiple that isn't bigger than the host's number: 77 → **64**. So the network is **192.168.4.64/28**.
+4. **Find the broadcast address:** the next network starts at 64 + 16 = 80, and the broadcast address is the one right before it: **192.168.4.79**.
+5. **Count the usable host addresses:** take the block size and subtract 2, because the network address and the broadcast address can't be given to a host. That's 16 − 2 = **14** (192.168.4.65 to .78).
 
-The formula for step 5 is worth remembering: **usable hosts = 2^(32 − prefix) − 2**. A /29 has 2³ − 2 = 6, a /25 has 2⁷ − 2 = 126. (Two exceptions: a /31 is used for point-to-point links with both addresses usable, and a /32 is a single host.)
+The formula behind step 5 is worth remembering: **usable hosts = 2^(32 − prefix) − 2**. So a /29 has 2³ − 2 = 6, and a /25 has 2⁷ − 2 = 126. (There are two exceptions: a /31 is used for point-to-point links, where both addresses are usable, and a /32 is a single host.)
 
-**Prefixes shorter than /24** work the same way, but the block size applies to the third number instead of the last one. Use 2^(24 − prefix) as the block size in the third number. Example: **172.20.37.9/22**: the block is 2^(24 − 22) = 4 in the third number, the multiples are 0, 4, 8 … 32, 36, 40, so the network is **172.20.36.0/22** and its last address (the broadcast) is **172.20.39.255**. It covers 172.20.36.0 to 172.20.39.255: four /24s.
+What about **prefixes shorter than /24**? They work the same way, except that the block size applies to the third number instead of the last one. Use 2^(24 − prefix) as the block size in the third number. Take **172.20.37.9/22**: the block is 2^(24 − 22) = 4 in the third number, and the multiples are 0, 4, 8 … 32, 36, 40. That makes the network **172.20.36.0/22**, and its last address (the broadcast) is **172.20.39.255**. It covers 172.20.36.0 to 172.20.39.255, which is four /24s.
 
-To check your answer, \`ipcalc 192.168.4.77/28\` prints the network, broadcast and host range, and the [nftables lesson](#/lesson/nftables/internals) has a prefix calculator.
+You can check your answer in two ways: \`ipcalc 192.168.4.77/28\` prints the network, broadcast and host range, and the [nftables lesson](#/lesson/nftables/internals) has a prefix calculator.
 
 :::practice
-Q: Work out the network address, broadcast address and usable host range of **10.20.30.200/29**.
-A: Host bits 32 − 29 = 3, block size 2³ = 8. Multiples of 8 near 200: 192, 200, 208. 200 is itself a multiple, so the network is **10.20.30.200/29**, the next one starts at 208, the broadcast is **10.20.30.207**, and the usable hosts are **.201 to .206** (8 − 2 = 6).
+Q: Work out the network address, the broadcast address and the usable host range of **10.20.30.200/29**.
+A: Host bits are 32 − 29 = 3, so the block size is 2³ = 8. The multiples of 8 near 200 are 192, 200 and 208. 200 is itself a multiple, so the network is **10.20.30.200/29**, the next one starts at 208, the broadcast is **10.20.30.207**, and the usable hosts are **.201 to .206** (8 − 2 = 6).
 Q: How many usable host addresses does a /22 have, and what are the first and last addresses of the /22 that contains **10.5.70.1**?
-A: 2^(32 − 22) − 2 = 1024 − 2 = **1022** usable hosts. The block is 2^(24 − 22) = 4 in the third number; the multiples near 70 are 68 and 72, so the network is **10.5.68.0/22** and its last address is **10.5.71.255**.
+A: 2^(32 − 22) − 2 = 1024 − 2 = **1022** usable hosts. The block is 2^(24 − 22) = 4 in the third number, and the multiples near 70 are 68 and 72, so the network is **10.5.68.0/22** and its last address is **10.5.71.255**.
 :::
 
 ### How a host decides where to send a packet
-Every computer, not just routers, has a **routing table**: a list of networks it knows about and how to reach each one. On Linux you can see it with \`ip route\`. For every packet it sends, the kernel (the core of the operating system) looks for the entry that matches the destination most precisely. This is called **longest prefix match**: if two routes both match, the one with the longer prefix (the smaller, more specific network) wins.
+Every computer has a **routing table**, not only routers. It's a list of the networks the computer knows about and how to reach each one. On Linux you can see it with \`ip route\`. For every packet it sends, the kernel (the core of the operating system) looks for the entry that matches the destination most precisely. This is called **longest prefix match**: if two routes both match, the one with the longer prefix (the smaller, more specific network) wins.
 
-A typical workstation has just two routes:
+A typical workstation has only two routes:
 
 | Route | What it means |
 |---|---|
-| \`10.0.10.0/24 dev eth0 proto kernel scope link src 10.0.10.25\` | A **connected route**, created automatically from the interface address. Anything in 10.0.10.0/24 is on-link: send it straight out of eth0. |
-| \`default via 10.0.10.1 dev eth0\` | The **default route** (0.0.0.0/0, "everything else"). Send it to the **default gateway** 10.0.10.1, the router on this network. |
+| \`10.0.10.0/24 dev eth0 proto kernel scope link src 10.0.10.25\` | This is a **connected route**. The kernel creates it automatically from the interface address. Anything in 10.0.10.0/24 is on-link, so it goes straight out of eth0. |
+| \`default via 10.0.10.1 dev eth0\` | This is the **default route** (0.0.0.0/0, meaning "everything else"). It goes to the **default gateway** 10.0.10.1, which is the router on this network. |
 
-The result of the lookup is three things: the outgoing interface, the **next hop** (the gateway, or the destination itself if it is on-link) and the source address to use. You can ask the kernel to show you its decision for any address with \`ip route get ADDR\`. This is one of the most useful commands in network troubleshooting.
+The lookup gives the kernel three things: the outgoing interface, the **next hop** (that's the gateway, or the destination itself if it's on-link) and the source address to use. You can ask the kernel to show you its decision for any address with \`ip route get ADDR\`. It's one of the most useful commands you have in network troubleshooting.
 
 :::practice
 Q: A host has \`default via 192.168.1.1\`, \`10.0.0.0/8 via 192.168.1.2\` and \`10.9.0.0/16 via 192.168.1.3\`. Which next hop does it use for 10.9.4.4, for 10.200.0.1 and for 8.8.8.8?
-A: Longest prefix match: 10.9.4.4 matches all three, and the /16 is the longest, so **192.168.1.3**. 10.200.0.1 matches the /8 and the default, so **192.168.1.2**. 8.8.8.8 matches only the default route, so **192.168.1.1**. The order in which routes are listed does not matter.
+A: Apply longest prefix match. 10.9.4.4 matches all three, and the /16 is the longest, so it uses **192.168.1.3**. 10.200.0.1 matches the /8 and the default, so it uses **192.168.1.2**. 8.8.8.8 matches only the default route, so it uses **192.168.1.1**. The order in which the routes are listed doesn't matter.
 Q: Which command shows you exactly which interface, next hop and source address the kernel would use for 172.16.40.9?
-A: \`ip route get 172.16.40.9\`. It performs the real lookup instead of making you read the table yourself.
+A: \`ip route get 172.16.40.9\`. It performs the real lookup, so you don't have to read the table and work it out yourself.
 :::
 
 ### ARP: finding the next hop's hardware address
-On an Ethernet network (wired or Wi-Fi), data is actually delivered in **frames** addressed to a **MAC address**: a hardware address burned into each network card, such as 52:54:00:a1:00:01. IP addresses are for finding the way across networks; MAC addresses are for the last step, delivery on the local wire.
+On an Ethernet network (wired or Wi-Fi), data is actually delivered in **frames**, and a frame is addressed to a **MAC address**. That's a hardware address burned into each network card, such as 52:54:00:a1:00:01. So the two kinds of address do different jobs: IP addresses find the way across networks, and MAC addresses handle the last step, which is delivery on the local wire.
 
-So before a host can send a packet to its next hop, it needs that next hop's MAC address. It uses **ARP** (Address Resolution Protocol):
-1. It looks in its neighbour cache first (\`ip neigh\` shows it).
-2. If the address is not there, it sends an **ARP request** to everyone on the local network (the broadcast MAC ff:ff:ff:ff:ff:ff): "who has 10.0.10.1? tell 10.0.10.25".
+This means that before a host can send a packet to its next hop, it needs that next hop's MAC address. To get it, the host uses **ARP** (Address Resolution Protocol):
+1. It looks in its neighbour cache first (\`ip neigh\` shows you that cache).
+2. If the address isn't there, it sends an **ARP request** to everyone on the local network (the broadcast MAC ff:ff:ff:ff:ff:ff). The request says: "who has 10.0.10.1? tell 10.0.10.25".
 3. The device that owns 10.0.10.1 answers directly with an **ARP reply** containing its MAC address. Both sides remember the answer for a while.
-4. If nobody answers after about 3 seconds of retries, the entry is marked FAILED and the program that tried to send gets the error **EHOSTUNREACH: "No route to host"**. That message is confusing, because the route exists; what failed is ARP.
+4. If nobody answers after about 3 seconds of retries, the entry is marked FAILED, and the program that tried to send gets the error **EHOSTUNREACH: "No route to host"**. That message is confusing, because the route does exist. What failed is ARP.
 
-Two things to remember. ARP only works within one local network; it never crosses a router. And for a destination on another network, the host ARPs for the **gateway's** MAC address, never for the final destination's.
+There are two things to remember here. ARP only works within one local network, and it never crosses a router. And when the destination is on another network, the host ARPs for the **gateway's** MAC address, never for the final destination's.
 
 :::practice
 Q: ws01 (10.0.10.25/24, gateway 10.0.10.1) wants to reach a web server on 10.0.20.10. For which IP address does ws01 send an ARP request?
-A: For **10.0.10.1**, its gateway. The web server is on another network, so the frame goes to the gateway; ARP never crosses a router, so ws01 could not reach the server's MAC address anyway.
-Q: \`ip neigh\` shows \`10.0.10.1 dev eth0 FAILED\`. What did the host try, and what error will a program that tries to connect through that gateway see?
-A: It sent ARP requests for 10.0.10.1 and nobody answered. Programs get **EHOSTUNREACH "No route to host"**, even though the route exists: the failure is ARP, not routing.
+A: For **10.0.10.1**, its gateway. The web server is on another network, so the frame goes to the gateway. ARP never crosses a router, so ws01 couldn't reach the server's MAC address anyway.
+Q: \`ip neigh\` shows \`10.0.10.1 dev eth0 FAILED\`. What did the host try, and what error will a program see when it tries to connect through that gateway?
+A: The host sent ARP requests for 10.0.10.1 and nobody answered. Programs get **EHOSTUNREACH "No route to host"**, even though the route exists: what failed is ARP, not routing.
 :::
 
 ### What a router does
-A router is a computer with network interfaces in more than one network and **forwarding** switched on (on Linux, \`net.ipv4.ip_forward=1\`). When a packet arrives that is not addressed to the router itself, it:
-1. Lowers the packet's **TTL** (time to live) by one. The TTL starts at a number such as 64; if it reaches 0, the router drops the packet and sends back an ICMP "time exceeded" message. This stops packets from looping forever, and it is how \`traceroute\` discovers each router on a path.
-2. Looks up the destination in its own routing table (longest prefix match again).
-3. Applies its firewall rules for forwarded traffic, if it has any.
-4. Uses ARP to find the next hop on the outgoing network, and sends the packet inside a **new Ethernet frame**. The MAC addresses change at every hop; the source and destination IP addresses inside the packet stay the same.
+A router is a computer that has network interfaces in more than one network and has **forwarding** switched on (on Linux, that's \`net.ipv4.ip_forward=1\`). When a packet arrives that isn't addressed to the router itself, the router does four things:
+1. It lowers the packet's **TTL** (time to live) by one. The TTL starts at a number such as 64. If it reaches 0, the router drops the packet and sends back an ICMP "time exceeded" message. That's what stops packets from looping forever, and it's also how \`traceroute\` discovers each router on a path.
+2. It looks up the destination in its own routing table (longest prefix match again).
+3. It applies its firewall rules for forwarded traffic, if it has any.
+4. It uses ARP to find the next hop on the outgoing network, and sends the packet inside a **new Ethernet frame**. The MAC addresses change at every hop, while the source and destination IP addresses inside the packet stay the same.
 
-If forwarding is switched off, a Linux router behaves like an ordinary host and answers packets it should have forwarded with **ICMP host unreachable**. Three consequences follow from "it is now an ordinary host":
-- It still answers packets addressed to **its own** addresses, so clients can ping their gateway and everything looks fine up to that point.
+What happens if forwarding is switched off? Then a Linux router behaves like an ordinary host, and it answers packets it should have forwarded with **ICMP host unreachable**. Three consequences follow from "it is now an ordinary host":
+- It still answers packets addressed to **its own** addresses. So clients can ping their gateway, and everything looks fine up to that point.
 - Hosts on the **same** network keep talking to each other, because their traffic never passes through the router.
 - Only traffic **between** networks stops. Setting it back with \`sysctl -w net.ipv4.ip_forward=1\` fixes it at once, but only until the next reboot: the permanent setting lives in a file under \`/etc/sysctl.d/\`.
 
 :::practice
-Q: A packet leaves a client with TTL 64 and crosses three routers before reaching the server. What TTL does the server see?
-A: **61**. Each router lowers the TTL by one before forwarding.
+Q: A packet leaves a client with TTL 64 and crosses three routers before it reaches the server. What TTL does the server see?
+A: **61**. Each of the three routers lowers the TTL by one before it forwards the packet.
 Q: A packet goes from ws01 through rtr01 to srv01. Which of these change at rtr01: the source MAC, the destination MAC, the source IP, the destination IP?
-A: Only the **MAC addresses** change: rtr01 builds a new frame from its own outgoing interface to the next hop. The source and destination IP addresses stay the same end to end (unless NAT is involved, which you meet in the NAT lesson).
+A: Only the **MAC addresses** change, because rtr01 builds a new frame from its own outgoing interface to the next hop. The source and destination IP addresses stay the same end to end (unless NAT is involved, which you'll meet in the NAT lesson).
 :::
 
 ### Traffic must work in both directions
-Each router, and each end of the conversation, makes its own routing decision, independently, for every packet. A reply from a server is routed using the **server's** routing table, so the server needs a route back to the client's network (usually its own default gateway).
+Each router, and each end of the conversation, makes its own routing decision, independently, for every packet. That includes the reply. A reply from a server is routed using the **server's** routing table, so the server needs a route back to the client's network (usually that's its own default gateway).
 
-A missing return route is a classic trap: the request arrives, the server tries to answer, and the answer never leaves. From the client it looks exactly like a firewall silently dropping traffic: a timeout.
+A missing return route is a classic trap. The request arrives, the server tries to answer, and the answer never leaves. From the client it looks exactly like a firewall silently dropping traffic: all you get is a timeout.
 
 :::practice
 Q: A server's default gateway was deleted. Clients on the server's own network can still use it, but clients on other networks time out. Why do the local clients still work?
-A: Their addresses are on-link for the server, so the reply goes straight to them without needing a gateway. Replies to other networks need the default route, which is missing, so they never leave the server.
-Q: You see a ping request arrive on a server with tcpdump, but no reply leaves. Which command on the **server** tells you whether it has a route back to the client 10.0.30.25?
-A: \`ip route get 10.0.30.25\` on the server. If it fails or points somewhere unexpected, the problem is the return path, not the client.
+A: Their addresses are on-link for the server, so the reply goes straight to them and doesn't need a gateway. Replies to other networks need the default route, and that's missing, so they never leave the server.
+Q: With tcpdump you see a ping request arrive on a server, but no reply leaves. Which command on the **server** tells you whether it has a route back to the client 10.0.30.25?
+A: \`ip route get 10.0.30.25\`, run on the server. If it fails or points somewhere unexpected, the problem is the return path and not the client.
 :::
 
 ### ICMP: how the network reports problems
-**ICMP** (Internet Control Message Protocol) carries status and error messages for IP. \`ping\` uses it, and routers use it to tell a sender why a packet could not be delivered. The message type tells you how far the packet got:
+**ICMP** (Internet Control Message Protocol) carries status and error messages for IP. \`ping\` uses it, and routers use it to tell a sender why a packet couldn't be delivered. The message type tells you how far the packet got:
 
 | ICMP message (type/code) | Sent when | What the client shows |
 |---|---|---|
@@ -159,31 +159,30 @@ A: \`ip route get 10.0.30.25\` on the server. If it fails or points somewhere un
 | Destination unreachable, port (3/3) | UDP sent to a port where nothing listens | "Connection refused", or the resolver tries another server |
 | Time exceeded (11/0) | the TTL reached 0 | one hop line in traceroute |
 
-Silence is information too. If you get no ICMP message at all, something dropped the packet without telling anyone, very often a firewall.
+Silence is information too. If you get no ICMP message at all, something dropped the packet without telling anyone, and very often that something is a firewall.
 
 :::practice
 Q: A client trying to reach 10.0.50.7 gets "Network is unreachable" back from its router. What does that tell you about the router?
-A: The router received the packet but has **no route** to the destination network (ICMP destination unreachable, net, 3/0). Look at the router's routing table.
-Q: A connection attempt gets no answer and no error message at all for two minutes. What is the most likely kind of cause?
+A: The router received the packet but has **no route** to the destination network (that's ICMP destination unreachable, net, 3/0). The next place to look is the router's routing table.
+Q: A connection attempt gets no answer and no error message at all for two minutes. What's the most likely kind of cause?
 A: Something **dropped the packet silently**, most often a firewall rule with drop (or a missing return route). Errors such as "unreachable" are only produced when a device decides to tell the sender.
 :::
 
 ### Encapsulation on the wire
-Here is what one frame carrying a web request looks like, from the outside in:
-- **Ethernet header** (14 bytes): destination MAC, source MAC, and EtherType 0x0800 ("an IPv4 packet follows").
+Let's look at one frame that carries a web request, working from the outside in:
+- **Ethernet header** (14 bytes): destination MAC, source MAC, and EtherType 0x0800 (which means "an IPv4 packet follows").
 - **IPv4 header** (20 bytes): version and header length, total length, ID, flags, TTL, protocol (6 = TCP), checksum, source IP, destination IP.
 - **TCP header** (20–60 bytes): ports, sequence numbers, flags.
 - **HTTP payload**: the actual request.
 
-The explorer below colours each of these regions in a real frame produced by the simulator, so you can see where every field sits.
+The explorer below takes a real frame produced by the simulator and colours each of these regions, so you can see where every field sits.
 
 :::practice
 Q: Put these in order from the outside of a frame to the inside: TCP header, Ethernet header, application data, IPv4 header.
 A: Ethernet header → IPv4 header → TCP header → application data.
 Q: In the IPv4 header, which field tells the receiving host that the payload is TCP, and which value means TCP?
-A: The **protocol** field; the value **6** means TCP (17 means UDP, 1 means ICMP).
+A: The **protocol** field does that, and the value **6** means TCP (17 means UDP, 1 means ICMP).
 :::
-
 `,
 
   deployment: [
@@ -235,11 +234,11 @@ A: The **protocol** field; the value **6** means TCP (17 means UDP, 1 means ICMP
   ],
 
   configIntro: `
-Network settings exist in two places, and it is important to keep them apart:
-- **Runtime state**: what the kernel is using right now. You see it with \`ip addr\`, \`ip route\`, \`ip neigh\` and \`sysctl\`. Commands such as \`ip route add\` change only this, and the change disappears at the next reboot or when the interface is restarted.
-- **Persistent configuration**: the files that recreate the runtime state every time the machine boots. Which files depends on the distribution (listed below).
+Network settings live in two places, and you need to keep the two apart in your head:
+- **Runtime state**: this is what the kernel is using right now. You see it with \`ip addr\`, \`ip route\`, \`ip neigh\` and \`sysctl\`. Commands such as \`ip route add\` change only this, and the change disappears at the next reboot or when the interface is restarted.
+- **Persistent configuration**: these are the files that recreate the runtime state every time the machine boots. Which files they are depends on the distribution (they're listed below).
 
-A fix that only changes the runtime state is a workaround: it helps now and is gone after a reboot. A real fix goes into the persistent configuration.
+Why does the difference matter? A fix that only changes the runtime state is a workaround: it helps now, and it's gone after a reboot. A real fix goes into the persistent configuration.
 
 The route-lookup tool below lets you type in any routing table and see which route longest prefix match picks for a destination.
 `,
@@ -275,33 +274,32 @@ The route-lookup tool below lets you type in any routing table and see which rou
 
   troubleshootingIntro: `
 ### Start at your own computer and work outwards
-A packet's journey has several stages, and each depends on the one before it. Check them in the order the packet uses them; the first one that fails is where to look.
+A packet's journey has several stages, and each one depends on the stage before it. So check them in the order the packet uses them. The first one that fails is where you look.
 
-1. **Address**: \`ip -4 addr\`. Does the interface have the address and prefix you expect? An address starting with 169.254 means the computer asked for an address by DHCP and got no answer (see the [DHCP lesson](#/lesson/dhcp/what)).
+1. **Address**: \`ip -4 addr\`. Does the interface have the address and prefix you expect? If the address starts with 169.254, the computer asked for an address by DHCP and got no answer (see the [DHCP lesson](#/lesson/dhcp/what)).
 2. **Routing decision**: \`ip route get <destination>\`. Which gateway and interface does the kernel choose? For a destination on another network, the output must contain "via" and your gateway's address.
-3. **Next hop**: \`ping <gateway>\` and \`ip neigh\`. Does the gateway answer? Is its entry REACHABLE, or FAILED (no ARP reply)?
+3. **Next hop**: \`ping <gateway>\` and \`ip neigh\`. Does the gateway answer? Is its entry REACHABLE, or is it FAILED (which means no ARP reply)?
 4. **Beyond the gateway**: \`ping\` and \`traceroute\` to the destination. Does any router answer with an ICMP error? The router that answers tells you how far the packet got.
-5. **The way back**: on the destination's console, run \`ip route get <client address>\`. Can it route its reply to you? If a timeout gives you no other clue, capture traffic with \`tcpdump\` on both ends to see where packets stop.
+5. **The way back**: on the destination's console, run \`ip route get <client address>\`. Can it route its reply to you? If all you have is a timeout and no other clue, capture traffic with \`tcpdump\` on both ends to see where the packets stop.
 
 :::practice
-Q: A user cannot reach a server on another network. \`ip -4 addr\` shows 169.254.33.7/16. Which step failed, and do you need to look further down the list?
-A: Step 1, the **address**: 169.254.x.x means DHCP got no answer. Fix that first (see the DHCP lesson); every later step depends on a real address.
-Q: \`ip route get 10.0.20.10\` prints \`10.0.20.10 dev eth0 src 10.0.10.25\`, with no "via". The client's own network is 10.0.10.0/24. What is wrong?
-A: The kernel thinks 10.0.20.10 is **on-link**, so it will ARP for it directly instead of using the gateway. The prefix is too short (for example /16 instead of /24).
+Q: A user can't reach a server on another network. \`ip -4 addr\` shows 169.254.33.7/16. Which step failed, and do you need to look further down the list?
+A: Step 1, the **address**: 169.254.x.x means DHCP got no answer. Fix that first (see the DHCP lesson), because every later step depends on a real address.
+Q: \`ip route get 10.0.20.10\` prints \`10.0.20.10 dev eth0 src 10.0.10.25\`, with no "via". The client's own network is 10.0.10.0/24. What's wrong?
+A: The kernel thinks 10.0.20.10 is **on-link**, so it will ARP for it directly instead of using the gateway. That means the prefix is too short (for example /16 instead of /24).
 :::
 
 ### Read who sent the error
-\`ping\` prints where an error came from, and that tells you a lot:
-- "From 10.0.10.25 … Destination Host Unreachable" comes from **your own computer**: its ARP request for the next hop got no answer. Look at your gateway and prefix.
-- "From 10.0.10.1 … Destination Host Unreachable" comes from **the router**: your packet reached it, but the router could not deliver it further. Look at the router.
+When \`ping\` prints an error, it also prints where the error came from, and that tells you a lot:
+- "From 10.0.10.25 … Destination Host Unreachable" comes from **your own computer**. Its ARP request for the next hop got no answer, so look at your gateway and prefix.
+- "From 10.0.10.1 … Destination Host Unreachable" comes from **the router**. Your packet reached it, but the router couldn't deliver it any further, so look at the router.
 
 :::practice
 Q: ws01 (10.0.10.25) pings 10.0.30.40 and gets "From 10.0.10.1 icmp_seq=1 Destination Host Unreachable". On which device do you continue?
-A: On the **router 10.0.10.1**: the packet reached it, and the router could not deliver it (forwarding off, or it cannot ARP 10.0.30.40 on its far side).
-Q: The same ping gives no output at all for each sequence number, only "100% packet loss" at the end. What does that silence suggest compared with an error message?
-A: Nobody sent an error: something **dropped** the packets (or the replies) without telling anyone, typically a firewall or a missing return route. Capture with tcpdump to see how far they get.
+A: On the **router 10.0.10.1**. The packet reached it, and the router couldn't deliver it (forwarding is off, or it can't ARP 10.0.30.40 on its far side).
+Q: The same ping gives no output at all for each sequence number, only "100% packet loss" at the end. What does that silence suggest, compared with an error message?
+A: Nobody sent an error, so something **dropped** the packets (or the replies) without telling anyone. Typically that's a firewall or a missing return route. Capture with tcpdump to see how far they get.
 :::
-
 `,
 
   errorMap: [

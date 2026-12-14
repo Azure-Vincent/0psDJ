@@ -135,33 +135,34 @@ export const SMB_LESSON: Lesson = {
   moduleId: 'F',
   title: 'File sharing (SMB and Samba)',
   level: 'intermediate',
-  summary: 'How an SMB connection goes from TCP 445 through logon and share to file access, how Samba keeps its own users and shares, why shares are read-only by default, and how Windows error numbers and Samba\'s log tell the failing step apart.',
+  summary: 'Here you\'ll follow an SMB connection from TCP 445 through logon and share to file access. We\'ll look at how Samba keeps its own users and shares, why shares are read-only by default, and how Windows error numbers and Samba\'s log let you tell which step failed.',
   concepts: ['files.smb', 'linux.permissions', 'fw.path'],
 
   what: `
-**SMB** (Server Message Block) is the file-sharing protocol of Windows; **Samba** implements it on Linux. A server offers **shares** (named folders such as \\\\fs01\\office), often used through a mapped drive letter such as O:. macOS and Linux clients connect too.
+**SMB** (Server Message Block) is the file-sharing protocol of Windows, and **Samba** is the software that implements it on Linux. A server offers **shares**, which are named folders such as \\\\fs01\\office. People often use a share through a mapped drive letter such as O:. macOS and Linux clients can connect too.
 
-Unlike [NFS](#/lesson/nfs/what), which trusts the user numbers a client sends, SMB makes each user **log on**. Samba then checks access twice: against the share's settings in smb.conf, and against the Linux file permissions of the account. Everything runs over TCP port 445.
+How is this different from [NFS](#/lesson/nfs/what)? NFS trusts the user numbers a client sends. SMB doesn't: it makes each user **log on**. After that, Samba checks access twice. Once against the share's settings in smb.conf, and once against the Linux file permissions of the account. All of it runs over TCP port 445.
 
 ### The pieces
-- **smb.conf** on the server: one section per share (path, who may use it, read-only or writable).
-- **Samba users**: a standalone server keeps its own password database (\`smbpasswd -a\`); in a domain, the domain controllers check passwords.
-- **The Unix side**: every Samba user is a Unix account on the server; file access is checked with its normal permissions.
-- **Clients**: \`net use\` and Explorer on Windows, \`smbclient\` (and \`mount -t cifs\`) on Linux.
+- **smb.conf** on the server: it has one section per share, and each section says the path, who may use the share, and whether it's read-only or writable.
+- **Samba users**: a standalone server keeps its own password database, which you fill with \`smbpasswd -a\`. In a domain, the domain controllers check the passwords instead.
+- **The Unix side**: every Samba user is also a Unix account on the server, and file access is checked with that account's normal permissions.
+- **Clients**: on Windows you use \`net use\` and Explorer, and on Linux you use \`smbclient\` (and \`mount -t cifs\`).
 
-> Lab: **fs01** (10.0.20.60) runs Samba next to its NFS server: [office] is /srv/office (read-write for the Unix group staff), [software] is /srv/software (read-only). alice and dana have Samba passwords; **ws01** uses smbclient, **win01** maps drives with \`net use\`. Simulated: smb.conf share options, \`smbpasswd\`, \`pdbedit\`, the SMB2 connection steps with their NT_STATUS and Windows system errors, per-client logs, \`testparm\`, \`smbstatus\`. Not simulated: Kerberos and AD membership (NTLMv2 only), signing and encryption, interactive smbclient (-c only), mount.cifs, NetBIOS (nmbd).
+> Lab: **fs01** (10.0.20.60) runs Samba next to its NFS server. It has two shares: [office] is /srv/office (read-write for the Unix group staff), and [software] is /srv/software (read-only). alice and dana have Samba passwords. **ws01** uses smbclient, and **win01** maps drives with \`net use\`. Here's what the sandbox simulates: smb.conf share options, \`smbpasswd\`, \`pdbedit\`, the SMB2 connection steps with their NT_STATUS and Windows system errors, per-client logs, \`testparm\`, \`smbstatus\`. And here's what it doesn't simulate: Kerberos and AD membership (NTLMv2 only), signing and encryption, interactive smbclient (-c only), mount.cifs, NetBIOS (nmbd).
 
 :::practice
 Q: Which two layers both have to allow a user to write a file through Samba?
-A: The **share** in smb.conf (writable for that user) and the **Unix permissions** of the folder for the user's Unix account.
+A: The **share** in smb.conf (it must be writable for that user) and the **Unix permissions** of the folder for the user's Unix account.
 Q: Which TCP port must be reachable for SMB from Windows 10 clients?
-A: **445**.
+A: Port **445**.
 :::
 
 `,
 
   internals: `
 ### 1. Four steps, four kinds of error
+Every SMB access goes through the same four steps, and each step has its own typical error:
 | Step | What is checked | Typical error (smbclient / Windows) |
 |---|---|---|
 | Connect | name, route, firewall, smbd listening on 445 | NT_STATUS_IO_TIMEOUT, NT_STATUS_CONNECTION_REFUSED / **53** |
@@ -169,30 +170,35 @@ A: **445**.
 | Tree connect | share exists, path exists, valid users, guest | NT_STATUS_BAD_NETWORK_NAME / **67**, NT_STATUS_ACCESS_DENIED / **5** |
 | File operation | share writable, Unix permissions of the account | NT_STATUS_ACCESS_DENIED opening remote file |
 
-\`smbclient -L server\` stops after session setup; \`smbclient //server/share -c ls\` adds the tree connect; a \`put\` tests writing. That is the whole troubleshooting method.
+You can test the steps one at a time. \`smbclient -L server\` stops after session setup. \`smbclient //server/share -c ls\` goes one step further and adds the tree connect. A \`put\` tests writing. That is the whole troubleshooting method: run them in order and see where it stops.
 
 :::practice
 Q: \`smbclient //fs01/accounts -U dana\` fails with NT_STATUS_BAD_NETWORK_NAME. Which step failed?
-A: The **tree connect**: the share name does not exist (or its path is missing).
+A: It's the **tree connect**: the share name doesn't exist (or its path is missing).
 Q: \`smbclient -L fs01 -U dana\` lists shares fine, but writing a file fails. Which steps have you proved, and which is left?
-A: Connect and session setup (logon) work. What remains is the **file operation**: whether the share is writable and the Unix permissions allow dana.
+A: You've proved that connect and session setup (logon) work. What remains is the **file operation**: whether the share is writable and whether the Unix permissions allow dana.
 :::
 
 ### 2. Samba's own users
-A standalone Samba server cannot use /etc/shadow: SMB clients never send the password itself, only an NTLM response computed from its hash, so Samba stores NT hashes in **passdb.tdb**. \`smbpasswd -a carol\` adds carol (the Unix account must exist); \`pdbedit -L\` lists who can log on. A Unix user missing there gets exactly the same error as a wrong password: the server log tells them apart:
+Why can't a standalone Samba server use /etc/shadow? Because SMB clients never send the password itself. They only send an NTLM response computed from the password's hash. To check that response, Samba has to store NT hashes of its own, and it keeps them in **passdb.tdb**.
+
+Two commands manage that database. \`smbpasswd -a carol\` adds carol (the Unix account must exist already), and \`pdbedit -L\` lists who can log on.
+
+Here's the trap. A Unix user who is missing from that database gets exactly the same error as someone who typed a wrong password. Only the server log tells the two apart:
 \`\`\`
 Auth: [SMB2,(null)] user [WORKGROUP]\\[carol] ... status [NT_STATUS_NO_SUCH_USER] ...
 \`\`\`
-On an **AD member server** (security = ads, winbind), the domain controllers check passwords with Kerberos and no local Samba passwords are needed.
+It's different on an **AD member server** (security = ads, winbind). There the domain controllers check passwords with Kerberos, so you don't need local Samba passwords.
 
 :::practice
 Q: A new user frank was created with useradd and can log on over SSH, but SMB logons fail. Which command is missing?
-A: \`smbpasswd -a frank\`: Samba keeps its own password database and cannot use /etc/shadow.
+A: \`smbpasswd -a frank\` is missing. Samba keeps its own password database and can't use /etc/shadow.
 Q: Which command lists the users who can log on to a standalone Samba server?
-A: \`pdbedit -L\`.
+A: That's \`pdbedit -L\`.
 :::
 
 ### 3. Shares
+Here's the section for the office share in smb.conf:
 \`\`\`
 [office]
    path = /srv/office
@@ -202,31 +208,34 @@ A: \`pdbedit -L\`.
    create mask = 0660
    directory mask = 0770
 \`\`\`
-- **valid users**: names and @groups allowed to connect (missing → everybody who can log on).
-- **read only** defaults to **yes**: a share is read-only unless it says \`read only = no\` (or \`writable = yes\`); **write list** names exceptions.
-- **force group** makes new files belong to the group, **create mask** / **directory mask** limit their modes (Samba starts from 0666 / 0777).
-- A path that does not exist (Linux paths are **case-sensitive**) makes the share unusable: NT_STATUS_BAD_NETWORK_NAME, as if it did not exist.
+- **valid users**: the names and @groups that are allowed to connect. If the line is missing, everybody who can log on may connect.
+- **read only** defaults to **yes**. So a share is read-only unless it says \`read only = no\` (or \`writable = yes\`). If you need exceptions, **write list** names them.
+- **force group** makes new files belong to the group. **create mask** / **directory mask** limit the modes of new files and directories (Samba starts from 0666 / 0777).
+- A path that doesn't exist makes the share unusable, and remember that Linux paths are **case-sensitive**. The client gets NT_STATUS_BAD_NETWORK_NAME, as if the share didn't exist at all.
 
-smbd reads smb.conf again for new connections, so share changes need no restart. \`testparm -s\` shows what Samba understood (and only non-default values: no "read only = No" means read-only).
+smbd reads smb.conf again for new connections, so you don't need a restart after changing a share. To see what Samba understood, run \`testparm -s\`. Note that it only prints non-default values, so if you see no "read only = No" line, the share is read-only.
 
 :::practice
 Q: A share has \`path = /srv/Scans\` but the directory is /srv/scans. What do clients see?
-A: **NT_STATUS_BAD_NETWORK_NAME**, as if the share did not exist: Linux paths are case-sensitive.
+A: They see **NT_STATUS_BAD_NETWORK_NAME**, as if the share didn't exist. Linux paths are case-sensitive.
 Q: You add \`read only = no\` to a share. Do you need to restart smbd?
-A: **No.** smbd re-reads smb.conf for new connections. Check what Samba understood with \`testparm -s\`.
+A: **No.** smbd re-reads smb.conf for new connections. You can check what Samba understood with \`testparm -s\`.
 :::
 
 ### 4. Two layers of authorisation
-After the share allows a write, smbd performs it **as the user's Unix account**: the directory must allow that user (owner, group, mode). The share can only restrict further, never grant what the file system refuses. This is the same idea as Windows share permissions plus NTFS permissions.
+Say the share allows a write. What happens next? smbd performs the write **as the user's Unix account**, so the directory must allow that user too (through its owner, group and mode).
+
+The share can only restrict further. It can never grant what the file system refuses. If you know Windows, this is the same idea as share permissions plus NTFS permissions.
 
 :::practice
 Q: A share says \`read only = no\`, but the directory is owned by root with mode 755. Can user erin write?
-A: **No.** smbd writes as erin's Unix account, and the file system refuses. The share cannot grant what the file system denies.
+A: **No.** smbd writes as erin's Unix account, and the file system refuses. The share can't grant what the file system denies.
 Q: Which Windows concept is this the same as?
-A: **Share permissions plus NTFS permissions**: both must allow the access.
+A: **Share permissions plus NTFS permissions**: both have to allow the access.
 :::
 
 ### 5. SMB compared with NFS
+Now that you've seen both protocols, here they are side by side:
 | | NFS (sec=sys) | SMB |
 |---|---|---|
 | Who is the user? | the number the client sends | authenticated by password / Kerberos |
@@ -236,17 +245,22 @@ A: **Share permissions plus NTFS permissions**: both must allow the access.
 
 :::practice
 Q: Which protocol authenticates the user with a password or Kerberos by default, and which simply trusts a number sent by the client?
-A: **SMB** authenticates the user; **NFS with sec=sys** trusts the UID the client sends.
+A: **SMB** authenticates the user. **NFS with sec=sys** trusts the UID the client sends.
 Q: Which ports do the two protocols use?
-A: NFSv4: TCP **2049**; SMB2/3: TCP **445**.
+A: NFSv4 uses TCP **2049**, and SMB2/3 uses TCP **445**.
 :::
 
 ### 6. Security
-Never expose 445 to the Internet; keep SMB1 disabled (server min protocol = SMB2_10 or higher); avoid guest access (\`map to guest = bad user\` silently turns unknown users into guests); require signing or encryption (\`server signing\`, \`smb encrypt\`) where the network is not trusted; limit shares to groups.
+A few rules cover most of it:
+- Never expose 445 to the Internet.
+- Keep SMB1 disabled (server min protocol = SMB2_10 or higher).
+- Avoid guest access. In particular, \`map to guest = bad user\` silently turns unknown users into guests.
+- Where you can't trust the network, require signing or encryption (\`server signing\`, \`smb encrypt\`).
+- Limit shares to groups.
 
 :::practice
 Q: Why is \`map to guest = bad user\` risky?
-A: It silently turns logons with **unknown user names** into guest sessions, so mistyped or made-up users get guest access instead of an error.
+A: It silently turns logons with **unknown user names** into guest sessions. So mistyped or made-up users get guest access instead of an error.
 Q: Which setting keeps SMB1 off on a Samba server?
 A: \`server min protocol = SMB2_10\` (or higher).
 :::
@@ -290,12 +304,12 @@ A: \`server min protocol = SMB2_10\` (or higher).
   ],
 
   configIntro: `
-Configuration lives on the server:
-- **/etc/samba/smb.conf**: [global] (server role, logging, protocols, guest mapping) and one section per share.
-- **Samba's user database** (passdb.tdb, managed with smbpasswd/pdbedit) on a standalone server.
-- **Unix accounts, groups and directory permissions**: the second layer for every file.
+With Samba, all the configuration is on the server. There are three places to know:
+- **/etc/samba/smb.conf**: it has a [global] section (server role, logging, protocols, guest mapping) and then one section per share.
+- **Samba's user database** (passdb.tdb, which you manage with smbpasswd/pdbedit). This one only applies on a standalone server.
+- **Unix accounts, groups and directory permissions**: these are the second layer, and they're checked for every file.
 
-Check with \`testparm -s\` after every edit.
+After every edit, check your work with \`testparm -s\`.
 `,
 
   configFiles: [
@@ -320,34 +334,34 @@ Check with \`testparm -s\` after every edit.
 
   operateIntro: `
 ### Before you change a share
-- Edit smb.conf, run \`testparm -s\`, then test as a real user from a client (\`smbclient ... -c "put ..."\`).
-- New users: \`useradd\` **and** \`smbpasswd -a\`, then add them to the share's group with \`usermod -aG\`.
-- Raise \`log level\` (2 is enough) while troubleshooting; the per-client log names the failing step.
+- Edit smb.conf and run \`testparm -s\`. Then test as a real user from a client (\`smbclient ... -c "put ..."\`), because that's the only test that covers every step.
+- A new user needs two things: \`useradd\` **and** \`smbpasswd -a\`. After that, add them to the share's group with \`usermod -aG\`.
+- While you're troubleshooting, raise \`log level\` (2 is enough). The per-client log then names the step that fails.
 
 :::practice
 Q: List the three commands that make a new user able to use a group share on a standalone Samba server.
-A: \`useradd NAME\` (the Unix account), \`smbpasswd -a NAME\` (the Samba password), and \`usermod -aG GROUP NAME\` (membership of the share's group).
+A: You need \`useradd NAME\` (the Unix account), \`smbpasswd -a NAME\` (the Samba password), and \`usermod -aG GROUP NAME\` (membership of the share's group).
 Q: Which command shows what Samba understood from smb.conf after your edit?
-A: \`testparm -s\`.
+A: That's \`testparm -s\`.
 :::
 
 `,
   troubleshootingIntro: `
 ### Connect, log on, open the share, use the file
-Every SMB access goes through four steps, in this order, and each one fails in its own way. Find the first step that fails.
+Every SMB access goes through four steps, in this order, and each one fails in its own way. Your job is to find the first step that fails.
 
-1. **Connect.** Can the client reach TCP port 445? Try \`smbclient -L fs01\` or \`Test-NetConnection fs01 -Port 445\`. A timeout means a firewall drops the connection; "refused" means smbd is not running.
-2. **Log on.** "session setup failed" (Windows error 1326) means the user name or password was rejected. \`pdbedit -L\` lists the users Samba knows (a Unix account alone is not enough), and the "Auth:" line in /var/log/samba/log.CLIENT says why the logon failed.
-3. **Open the share.** "tree connect failed" (Windows error 5 or 67) means the logon worked but this user may not use this share, or the share's folder does not exist. \`testparm -s\` shows the effective settings (valid users, path), \`id USER\` shows the user's groups, and \`ls -ld PATH\` shows whether the folder exists.
-4. **Use the file.** "ACCESS_DENIED opening remote file" means the share is read-only (Samba's default!) or the Linux permissions do not allow this account to write.
+1. **Connect.** Can the client reach TCP port 445? Try \`smbclient -L fs01\` or \`Test-NetConnection fs01 -Port 445\`. If you get a timeout, a firewall is dropping the connection. If you get "refused", smbd isn't running.
+2. **Log on.** "session setup failed" (Windows error 1326) means the user name or password was rejected. \`pdbedit -L\` lists the users Samba knows, and remember that a Unix account alone isn't enough. To find out why the logon failed, read the "Auth:" line in /var/log/samba/log.CLIENT.
+3. **Open the share.** "tree connect failed" (Windows error 5 or 67) means the logon worked, but either this user may not use this share or the share's folder doesn't exist. Three commands help here: \`testparm -s\` shows the effective settings (valid users, path), \`id USER\` shows the user's groups, and \`ls -ld PATH\` shows whether the folder exists.
+4. **Use the file.** "ACCESS_DENIED opening remote file" means one of two things: the share is read-only (which is Samba's default), or the Linux permissions don't allow this account to write.
 
-Windows only shows a number (53, 1326, 5, 67). The server's log tells you why, so read it.
+Windows only shows you a number (53, 1326, 5, 67). The server's log tells you why, so read it.
 
 :::practice
 Q: \`net use\` reports System error 1326. Which step failed, and where is the reason?
-A: Step 2, **log on**: the user name or password was rejected. The server's per-client log ("Auth:" line) says why; \`pdbedit -L\` shows whether Samba knows the user.
+A: Step 2, **log on**: the user name or password was rejected. The server's per-client log ("Auth:" line) says why, and \`pdbedit -L\` shows whether Samba knows the user.
 Q: \`smbclient -L fs01\` times out from a client. Which step failed, and what is the likely cause?
-A: Step 1, **connect**: a firewall drops TCP 445 (a refused connection would mean smbd is not running).
+A: Step 1, **connect**: a firewall is dropping TCP 445 (a refused connection would mean smbd isn't running).
 :::
 
 `,
@@ -379,54 +393,54 @@ A: Step 1, **connect**: a firewall drops TCP 445 (a refused connection would mea
 // --- Primer -------------------------------------------------------------------------
 
 export const SMB_PRIMER: Primer = {
-  oneLiner: 'A file server offers **shares** (\\\\fs01\\office); a client connects on TCP 445, **logs on** with a user name and password, opens the share, and then reads and writes files there as that user. **Samba** is the SMB server for Linux.',
+  oneLiner: 'A file server offers **shares** (\\\\fs01\\office). A client connects on TCP 445, **logs on** with a user name and password, opens the share, and from then on reads and writes files there as that user. **Samba** is the SMB server for Linux.',
   analogy: `
-A company archive with a reception desk. At the door (port 445) you show your badge: the desk checks it against **its own visitor list**, not the HR database (that is why a new employee who was never added to the desk's list is turned away, with the same message as a forged badge).
+Picture a company archive with a reception desk. At the door (port 445) you show your badge. The desk checks it against **its own visitor list**, not the HR database. That's why a new employee who was never added to the desk's list is turned away, and they get the same message as someone with a forged badge.
 
-Then you ask for a room (the share): the room has a list of departments allowed in, and some rooms are "reading only" unless a sign says otherwise. Inside, each drawer still has its own lock (Unix permissions): the room rules can only restrict, never open a locked drawer.`,
+Next you ask for a room (the share). The room has a list of departments that are allowed in, and some rooms are "reading only" unless a sign says otherwise. Once you're inside, each drawer still has its own lock (Unix permissions). The room rules can only restrict. They can never open a locked drawer.`,
   ideas: [
     {
       title: 'Four steps: connect, log on, open the share, use files',
-      explain: 'Each step fails with its own error, so the message tells you where to look.',
-      example: '`smbclient -L fs01 -U alice` tests connect and logon; `smbclient //fs01/office -U alice -c ls` adds the share; `-c "put /etc/hostname t.txt"` tests writing.',
+      explain: 'Each step fails with its own error. That\'s useful, because it means the message tells you where to look.',
+      example: `You can test them in order. \`smbclient -L fs01 -U alice\` tests connect and logon, \`smbclient //fs01/office -U alice -c ls\` adds the share, and \`-c "put /etc/hostname t.txt"\` tests writing.`,
     },
     {
       title: 'Samba has its own users',
-      explain: 'A Unix account is not enough: `smbpasswd -a` gives it a Samba password. `pdbedit -L` lists who can log on.',
-      example: 'carol exists on fs01 (id carol) but not in pdbedit -L: every logon fails with NT_STATUS_LOGON_FAILURE.',
+      explain: `A Unix account isn't enough on its own. \`smbpasswd -a\` gives it a Samba password, and \`pdbedit -L\` lists who can log on.`,
+      example: 'Take carol. She exists on fs01 (id carol) but she isn\'t in pdbedit -L, so every logon fails with NT_STATUS_LOGON_FAILURE.',
     },
     {
       title: 'Shares decide who and whether to write',
-      explain: '`valid users = @staff` limits who may open the share; shares are read-only unless `read only = no`.',
-      example: '[office] has valid users = @staff and read only = no; [software] is read-only.',
+      explain: `\`valid users = @staff\` limits who may open the share. As for writing, a share is read-only unless it says \`read only = no\`.`,
+      example: 'On fs01, [office] has valid users = @staff and read only = no, while [software] is read-only.',
     },
     {
       title: 'Then the Unix permissions apply',
-      explain: 'smbd works as the user\'s Unix account on the server: the directory\'s owner, group and mode must also allow it.',
-      example: '/srv/office is root:staff 0770: dana writes there because she is in staff.',
+      explain: 'On the server, smbd works as the user\'s Unix account. So the directory\'s owner, group and mode must allow the access as well.',
+      example: '/srv/office is root:staff 0770, so dana can write there because she is in the staff group.',
     },
   ],
   walkthrough: {
     title: 'dana maps \\\\fs01\\office on win01',
     steps: [
-      { label: 'Connect', detail: '`net use O: \\\\fs01\\office /user:dana` connects to fs01 on TCP 445.' },
-      { label: 'Log on', detail: 'Samba checks dana\'s password against its database (smbpasswd) and maps her to the Unix user dana.' },
-      { label: 'Open the share', detail: '[office] allows @staff; `id dana` on fs01 lists staff, so the tree connect succeeds.' },
-      { label: 'Use files', detail: 'She saves a file: smbd creates it as dana, group staff (force group), mode 0660 (create mask).' },
-      { label: 'Visible on the server', detail: '`smbstatus` on fs01 shows her session; `ls -l /srv/office` shows the file.' },
+      { label: 'Connect', detail: `dana runs \`net use O: \\\\fs01\\office /user:dana\`, which connects to fs01 on TCP 445.` },
+      { label: 'Log on', detail: 'Samba checks dana\'s password against its own database (smbpasswd), then maps her to the Unix user dana.' },
+      { label: 'Open the share', detail: `[office] allows @staff. On fs01, \`id dana\` lists staff, so the tree connect succeeds.` },
+      { label: 'Use files', detail: 'She saves a file. smbd creates it as dana, with group staff (force group) and mode 0660 (create mask).' },
+      { label: 'Visible on the server', detail: `On fs01, \`smbstatus\` shows her session and \`ls -l /srv/office\` shows the file.` },
     ],
   },
   misconceptions: [
-    { myth: 'A Linux user can log on to Samba with the Linux password.', truth: 'A standalone Samba server has its own password database: smbpasswd -a.' },
-    { myth: 'If the share is writable, everyone in it can write.', truth: 'The Unix permissions of the directory must allow the user too.' },
-    { myth: 'A new share is writable unless restricted.', truth: 'Samba shares are read-only by default.' },
-    { myth: '"Access is denied" means a wrong password.', truth: 'A wrong password is error 1326; 5 means logged on, but the share refused.' },
+    { myth: 'A Linux user can log on to Samba with the Linux password.', truth: 'A standalone Samba server has its own password database, and you add users to it with smbpasswd -a.' },
+    { myth: 'If the share is writable, everyone in it can write.', truth: 'The Unix permissions of the directory have to allow the user too.' },
+    { myth: 'A new share is writable unless restricted.', truth: 'It\'s the other way round: Samba shares are read-only by default.' },
+    { myth: '"Access is denied" means a wrong password.', truth: 'A wrong password is error 1326. Error 5 means you logged on, but the share refused you.' },
   ],
   checks: [
     { q: 'Which TCP port does SMB use?', a: '445' },
-    { q: 'A user exists on the Samba server but every SMB logon fails. What do you check first?', a: 'pdbedit -L: whether the user has a Samba password (smbpasswd -a).' },
-    { q: 'What is a share\'s default for read only?', a: 'yes: shares are read-only unless they say read only = no.' },
-    { q: 'Windows says System error 67. Which step failed?', a: 'The tree connect: the share or its path does not exist.' },
+    { q: 'A user exists on the Samba server but every SMB logon fails. What do you check first?', a: 'Run pdbedit -L to see whether the user has a Samba password (smbpasswd -a).' },
+    { q: 'What is a share\'s default for read only?', a: 'The default is yes: a share is read-only unless it says read only = no.' },
+    { q: 'Windows says System error 67. Which step failed?', a: 'The tree connect failed: the share or its path doesn\'t exist.' },
   ],
 };
 

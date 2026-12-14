@@ -144,63 +144,69 @@ export const DATABASE_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Databases (PostgreSQL)',
   level: 'intermediate',
-  summary: 'Set up and run a database server: the cluster and its files, roles, databases and privileges, the path from connection to query (listen_addresses, pg_hba.conf, authentication, CONNECT, GRANT), reload versus restart, logical backups and restore drills, and the errors each layer produces.',
+  summary: 'Here you\'ll set up and run a database server. We\'ll cover the cluster and its files, then roles, databases and privileges, and then the path from connection to query (listen_addresses, pg_hba.conf, authentication, CONNECT, GRANT). After that come reload versus restart, logical backups and restore drills, and the errors that each layer produces.',
   concepts: ['db.access', 'db.admin', 'linux.permissions', 'fw.path'],
   what: `
-Programs ask a **database server** for data in **SQL**: \`SELECT customer FROM orders WHERE id = 1004\`. The server guarantees that:
-- two changes at the same moment do not corrupt each other;
-- a change is either complete or not there at all (**transactions**);
-- nothing committed is lost in a crash (the **write-ahead log**);
-- data stays valid: constraints (a primary key cannot repeat) and types (a quantity is a number).
+Programs ask a **database server** for data in a language called **SQL**, like this: \`SELECT customer FROM orders WHERE id = 1004\`. Why not keep the data in plain files? Because the server gives you guarantees that files don't:
+- two changes made at the same moment don't corrupt each other;
+- a change is either complete or not there at all (these all-or-nothing units are **transactions**);
+- nothing that was committed is lost in a crash (that's the job of the **write-ahead log**);
+- the data stays valid, through constraints (a primary key can't repeat) and types (a quantity is a number).
 
-**PostgreSQL** is the open-source database server used here; MySQL/MariaDB and Microsoft SQL Server work on the same ideas (see the Deploy tab). See also [ports and firewalls](#/lesson/transport/what) and [systemd](#/lesson/systemd/what).
+**PostgreSQL** is the open-source database server we use here. MySQL/MariaDB and Microsoft SQL Server work on the same ideas (see the Deploy tab). See also [ports and firewalls](#/lesson/transport/what) and [systemd](#/lesson/systemd/what).
 
 ### The pieces
-- **Cluster**: one running PostgreSQL server with its data directory and configuration (Debian names it by version and name: **15/main**).
-- **Databases** inside the cluster (inventory, postgres …), each with **tables** of rows and columns.
-- **Roles**: the accounts. A role with LOGIN is a user; roles can be members of other roles (groups). **postgres** is the superuser.
+- **Cluster**: one running PostgreSQL server, together with its data directory and configuration. Debian names a cluster by version and name, so here it's **15/main**.
+- **Databases** live inside the cluster (inventory, postgres …), and each one has **tables** made of rows and columns.
+- **Roles**: these are the accounts. A role with LOGIN is a user, and roles can be members of other roles (which makes those groups). **postgres** is the superuser.
 - **Privileges**: what a role may do on which object (CONNECT to a database, SELECT/INSERT/UPDATE/DELETE on a table). The **owner** of an object may do everything with it.
-- **pg_hba.conf**: who may connect from where, and how they authenticate.
-- **Clients**: \`psql\` (command line), applications (through a driver), \`pg_dump\` (backups).
+- **pg_hba.conf**: the file that says who may connect from where, and how they authenticate.
+- **Clients**: \`psql\` (the command line), applications (which connect through a driver), and \`pg_dump\` (for backups).
 
-> Lab: **db01** (10.0.20.35) runs PostgreSQL 15 with the **inventory** database. The application on **srv01** logs in as **webapp**; a nightly job dumps the database as **backup**; as root on db01, \`sudo -u postgres psql\` opens the superuser's session. **Lab 7** builds a second server, db02, from a fresh install. Simulated: the Debian cluster layout, restart versus reload, listen_addresses, pg_hba.conf (peer, scram-sha-256, md5, trust, reject), ~/.pgpass, roles and memberships, GRANT/REVOKE and default privileges, ALTER SYSTEM, pg_stat_activity, pg_settings, pg_hba_file_rules, psql (with \\l \\du \\dt \\d \\dp \\c), pg_dump, pg_restore, pg_dumpall --globals-only, pg_lsclusters, pg_isready. Not simulated: schemas other than public, joins, views, indexes, transactions that can be rolled back, replication, WAL archiving, point-in-time recovery.
+> Lab: **db01** (10.0.20.35) runs PostgreSQL 15 with the **inventory** database. The application on **srv01** logs in as **webapp**, and a nightly job dumps the database as **backup**. As root on db01, \`sudo -u postgres psql\` opens the superuser's session. **Lab 7** builds a second server, db02, from a fresh install. Here's what the sandbox simulates: the Debian cluster layout, restart versus reload, listen_addresses, pg_hba.conf (peer, scram-sha-256, md5, trust, reject), ~/.pgpass, roles and memberships, GRANT/REVOKE and default privileges, ALTER SYSTEM, pg_stat_activity, pg_settings, pg_hba_file_rules, psql (with \\l \\du \\dt \\d \\dp \\c), pg_dump, pg_restore, pg_dumpall --globals-only, pg_lsclusters, pg_isready. And here's what it doesn't simulate: schemas other than public, joins, views, indexes, transactions that can be rolled back, replication, WAL archiving, point-in-time recovery.
 
 :::practice
 Q: What is a role in PostgreSQL?
-A: An account: with **LOGIN** it can connect (a user); without it, it can still own objects or act as a **group** that other roles are members of.
+A: It's an account. With **LOGIN** it can connect (that's a user). Without it, the role can still own objects or act as a **group** that other roles are members of.
 Q: Which file decides which clients may connect to a PostgreSQL server, and how they authenticate?
-A: **pg_hba.conf** (host-based authentication).
+A: That's **pg_hba.conf** (the name stands for host-based authentication).
 :::
 
 `,
 
   internals: `
 ### 1. The cluster and its files
-On Debian, \`apt install postgresql\` creates a **cluster**, here 15/main:
-- configuration in **/etc/postgresql/15/main/** (postgresql.conf, pg_hba.conf, pg_ident.conf, conf.d/);
-- data in the **data directory** /var/lib/postgresql/15/main: table files (base/), the **write-ahead log** (pg_wal/), PG_VERSION, postgresql.auto.conf;
-- the log /var/log/postgresql/postgresql-15-main.log;
-- the service postgresql@15-main, running as the operating-system user **postgres**.
+On Debian, \`apt install postgresql\` creates a **cluster** for you, here 15/main. It's worth knowing where its parts are:
+- the configuration is in **/etc/postgresql/15/main/** (postgresql.conf, pg_hba.conf, pg_ident.conf, conf.d/);
+- the data is in the **data directory** /var/lib/postgresql/15/main, which holds the table files (base/), the **write-ahead log** (pg_wal/), PG_VERSION and postgresql.auto.conf;
+- the log is /var/log/postgresql/postgresql-15-main.log;
+- the service is postgresql@15-main, and it runs as the operating-system user **postgres**.
 
-\`pg_lsclusters\` lists clusters with their port, status, data directory and log. The data directory must belong to postgres with mode 0700 (or 0750): the server checks this first and refuses to start otherwise ("has wrong ownership"). RHEL keeps everything, configuration included, in /var/lib/pgsql/data.
+To see your clusters, run \`pg_lsclusters\`. It lists each one with its port, status, data directory and log.
+
+One rule catches people out. The data directory must belong to postgres with mode 0700 (or 0750). The server checks this before anything else, and if it's wrong it refuses to start ("has wrong ownership").
+
+RHEL does it differently: it keeps everything, configuration included, in /var/lib/pgsql/data.
 
 :::practice
 Q: A colleague copied /var/lib/postgresql/15/main to another disk and back with cp -r as root. Why will PostgreSQL not start?
-A: The copy made **root** the owner of the data directory; the server must be started by the user that owns it (postgres) and refuses: "data directory … has wrong ownership".
+A: The copy made **root** the owner of the data directory. The server must be started by the user that owns it (postgres), so it refuses with "data directory … has wrong ownership".
 Q: Which command shows Debian's clusters with their status, port and log file?
-A: \`pg_lsclusters\`.
+A: That's \`pg_lsclusters\`.
 :::
 
 ### 2. Processes and sessions
-The **postmaster** listens on the socket and the TCP port; for each connection it starts a **backend** process that serves that client until it disconnects. \`max_connections\` (100 by default) caps the number of backends. \`pg_stat_activity\` shows one row per backend: who, from where, which database, idle or active; \`pg_terminate_backend(pid)\` ends one.
+The main process is called the **postmaster**. It listens on the socket and on the TCP port. For each connection it starts a **backend** process, and that backend serves the one client until it disconnects.
 
-Changes are written first to the **WAL** and then, lazily, to the table files; after a crash the server replays the WAL, so committed transactions survive.
+That means the number of connections is the number of backends, and \`max_connections\` (100 by default) caps it. To see them, look at \`pg_stat_activity\`. It shows one row per backend: who, from where, which database, and whether it's idle or active. If you need to end one, use \`pg_terminate_backend(pid)\`.
+
+How does the server keep committed data through a crash? Changes are written first to the **WAL** and only then, lazily, to the table files. After a crash the server replays the WAL, so committed transactions survive.
 
 :::practice
 Q: An application opens 120 connections to a server with max_connections = 100. What happens to the extra ones?
-A: They are refused with "FATAL: sorry, too many clients already" (a few slots are reserved for superusers).
+A: They're refused with "FATAL: sorry, too many clients already" (a few slots are reserved for superusers).
 Q: Which view shows who is connected right now, from which address, to which database?
-A: \`pg_stat_activity\`.
+A: The view is \`pg_stat_activity\`.
 :::
 
 ### 3. From connect to query
@@ -214,101 +220,109 @@ Every connection passes these checks, in this order, and each one fails with its
 | Database | exists, CONNECT privilege | permission denied for database "d" |
 | Each statement | privileges on the objects | permission denied for table t |
 
-The client only sees the FATAL line; the server log adds a **DETAIL** with the real reason and the matched pg_hba.conf line.
+Keep one thing in mind when you read these errors. The client only sees the FATAL line. The server log adds a **DETAIL** line with the real reason and the pg_hba.conf line that matched.
 
 :::practice
 Q: psql says "FATAL: no pg_hba.conf entry for host …". Was the password wrong?
-A: **No.** No pg_hba.conf line matched, so the server refused the connection before asking for a password.
+A: **No.** No pg_hba.conf line matched, so the server refused the connection before it even asked for a password.
 Q: A role logs in fine but gets "permission denied for table invoices". Which step failed?
-A: The **statement's privilege check**: the role lacks a privilege (here probably SELECT) on that table.
+A: It was the **statement's privilege check**: the role lacks a privilege (here probably SELECT) on that table.
 :::
 
 ### 4. pg_hba.conf
+Here's a small pg_hba.conf. Each line has up to five fields:
 \`\`\`
 # TYPE  DATABASE   USER     ADDRESS          METHOD
 local   all        postgres                  peer
 host    all        all      127.0.0.1/32     scram-sha-256
 host    inventory  webapp   10.0.20.10/32    scram-sha-256
 \`\`\`
-- **TYPE**: local (Unix socket), host (TCP, with or without SSL), hostssl (TCP with SSL only).
-- **DATABASE / USER**: names, \`all\`, or \`+group\` for members of a role.
+- **TYPE**: how the client connects. local is the Unix socket, host is TCP (with or without SSL), and hostssl is TCP with SSL only.
+- **DATABASE / USER**: you can write names, \`all\`, or \`+group\` for the members of a role.
 - **ADDRESS**: the client's network in CIDR form.
-- **METHOD**: **peer** (the operating-system user must have the same name; local only), **scram-sha-256** (password), **md5** (older password method), **reject**, **trust** (no check at all: never on a network).
+- **METHOD**: how the client proves who it is. **peer** means the operating-system user must have the same name (local only). **scram-sha-256** is a password. **md5** is an older password method. Then there's **reject**, and **trust**, which does no check at all (never use it on a network).
 
-Lines are read **from top to bottom and the first match decides**; there is no fall-through to a later line. Changes need a **reload**. Keep lines narrow: one database, one role, one client network.
+The server reads the lines **from top to bottom and the first match decides**. There's no fall-through to a later line, so the order matters. Changes need a **reload**. And keep your lines narrow: one database, one role, one client network.
 
 :::practice
 Q: pg_hba.conf has "host all all 10.0.20.0/24 reject" above "host inventory webapp 10.0.20.10/32 scram-sha-256". Can webapp connect from 10.0.20.10?
-A: **No.** The reject line matches first (10.0.20.10 is in 10.0.20.0/24), and the first match decides.
+A: **No.** The reject line matches first (10.0.20.10 is inside 10.0.20.0/24), and the first match decides.
 Q: After adding a line to pg_hba.conf, what must you run so that new connections use it?
-A: A **reload**: \`systemctl reload postgresql\` (or \`SELECT pg_reload_conf();\`). No restart is needed.
+A: You need a **reload**: \`systemctl reload postgresql\` (or \`SELECT pg_reload_conf();\`). You don't need a restart.
 :::
 
 ### 5. Passwords and peer authentication
-The superuser **postgres** usually has no password at all: administrators become the postgres operating-system user (\`sudo -u postgres psql\`), and the first pg_hba.conf line, \`local all postgres peer\`, lets them in because the names match.
+The superuser **postgres** usually has no password at all. So how do administrators get in? They become the postgres operating-system user (\`sudo -u postgres psql\`). The first pg_hba.conf line, \`local all postgres peer\`, then lets them in because the two names match.
 
-Applications use passwords. PostgreSQL stores a **SCRAM-SHA-256 verifier** (password_encryption = scram-sha-256, the default since version 14), never the password. Roles migrated from old servers may still have **MD5 hashes**; a scram-sha-256 line cannot use them ("does not have a valid SCRAM secret"), so reset those passwords. Clients keep passwords in **~/.pgpass** (\`host:port:database:user:password\`, mode 0600) instead of typing them or putting them on the command line.
+Applications use passwords. PostgreSQL never stores the password itself. It stores a **SCRAM-SHA-256 verifier** (password_encryption = scram-sha-256, the default since version 14).
+
+There's one case to watch for. Roles that were migrated from old servers may still have **MD5 hashes**. A scram-sha-256 line can't use those ("does not have a valid SCRAM secret"), so you have to reset those passwords.
+
+On the client side, passwords go in **~/.pgpass** (\`host:port:database:user:password\`, mode 0600). That way nobody has to type them or put them on the command line.
 
 :::practice
 Q: Why does \`sudo -u postgres psql\` work without a password on Debian?
-A: It connects over the Unix socket as the OS user postgres, and the line \`local all postgres peer\` accepts it because the OS user name equals the database role name.
+A: It connects over the Unix socket as the OS user postgres. The line \`local all postgres peer\` accepts it because the OS user name is the same as the database role name.
 Q: A role migrated from PostgreSQL 11 cannot log in through a scram-sha-256 line although its password is right. What do you do?
-A: Set its password again (\`ALTER ROLE … PASSWORD …\` or \`\\password\`), so it is stored as a SCRAM verifier. Do not switch the line to md5.
+A: Set its password again (\`ALTER ROLE … PASSWORD …\` or \`\\password\`), so that it's stored as a SCRAM verifier. Don't switch the line to md5.
 :::
 
 ### 6. Roles, owners and privileges
-- Every object has an **owner** with all privileges on it; only the owner (or a superuser) can alter it, drop it or grant access to it.
-- A role gets nothing it was not granted: \`GRANT CONNECT ON DATABASE inventory TO webapp\`, \`GRANT SELECT, INSERT ON items TO webapp\`. **PUBLIC** means every role.
-- Grants are **per object**: a new table has only its owner's privileges. **ALTER DEFAULT PRIVILEGES FOR ROLE owner GRANT … ON TABLES TO app** adds grants automatically to tables that owner creates later.
-- **Group roles**: grant to a NOLOGIN role and make users members (\`GRANT reporting TO report\`).
-- **Predefined roles** (PostgreSQL 14+): **pg_read_all_data** (read every table, ideal for backups), pg_write_all_data, pg_monitor, pg_signal_backend.
-- Since PostgreSQL 15, ordinary roles can no longer create tables in the **public** schema of a database they do not own.
+- Every object has an **owner**, and the owner has all privileges on it. Only the owner (or a superuser) can alter it, drop it or grant access to it.
+- A role gets nothing that it wasn't granted. You grant things like this: \`GRANT CONNECT ON DATABASE inventory TO webapp\`, \`GRANT SELECT, INSERT ON items TO webapp\`. **PUBLIC** means every role.
+- Grants are **per object**, so a new table has only its owner's privileges. To cover tables that don't exist yet, there's **ALTER DEFAULT PRIVILEGES FOR ROLE owner GRANT … ON TABLES TO app**, which adds grants automatically to tables that owner creates later.
+- **Group roles**: you grant to a NOLOGIN role and then make users members of it (\`GRANT reporting TO report\`).
+- **Predefined roles** (PostgreSQL 14+): **pg_read_all_data** (it can read every table, which is ideal for backups), pg_write_all_data, pg_monitor, pg_signal_backend.
+- Since PostgreSQL 15, ordinary roles can no longer create tables in the **public** schema of a database they don't own.
 
-Good practice: a **NOLOGIN owner role** per application, a separate **application role** with only the privileges it uses, and a **read-only backup role**. Never let the application log in as the owner or as a superuser.
+Here's the good practice that follows from all this. Give each application a **NOLOGIN owner role**, a separate **application role** with only the privileges it uses, and a **read-only backup role**. Never let the application log in as the owner or as a superuser.
 
 :::practice
 Q: The release script (run as the owner) created a new table, and the application now gets "permission denied" on it although it can read the other tables. Why?
-A: Privileges are **per table**: the new table has only its owner's privileges. Grant them, and set ALTER DEFAULT PRIVILEGES for the future.
+A: Privileges are **per table**, and the new table has only its owner's privileges. Grant them now, and set ALTER DEFAULT PRIVILEGES for the future.
 Q: Which predefined role gives a backup account read access to every table, also tables created later?
-A: **pg_read_all_data**.
+A: That's **pg_read_all_data**.
 :::
 
 ### 7. Configuration: reload or restart
-postgresql.conf settings have a **context**: some are only read when the server **starts** (listen_addresses, port, max_connections, shared_buffers), most are re-read on **reload** (logging, ssl, authentication timeouts), and some can even be set per session (\`SET work_mem = …\`). PostgreSQL reads postgresql.conf, then the files in **conf.d/** (include_dir), then **postgresql.auto.conf** (written by \`ALTER SYSTEM SET\`); the last value wins.
+Each setting in postgresql.conf has a **context**, which says when a change to it takes effect. Some settings are only read when the server **starts** (listen_addresses, port, max_connections, shared_buffers). Most are re-read on **reload** (logging, ssl, authentication timeouts). And some can even be set per session (\`SET work_mem = …\`).
 
-After a reload, a restart-only change is not applied: the log says "parameter "listen_addresses" cannot be changed without restarting the server", and \`pg_settings.pending_restart\` shows t. \`SHOW name\` shows the value in effect.
+The order of the files matters too. PostgreSQL reads postgresql.conf, then the files in **conf.d/** (include_dir), then **postgresql.auto.conf** (which is written by \`ALTER SYSTEM SET\`). If a setting appears more than once, the last value wins.
+
+What if you reload after a restart-only change? The change isn't applied. The log says "parameter "listen_addresses" cannot be changed without restarting the server", and \`pg_settings.pending_restart\` shows t. To see the value that's actually in effect, use \`SHOW name\`.
 
 :::practice
 Q: You changed listen_addresses and ran systemctl reload postgresql. Does the server now listen on the new address?
-A: **No.** listen_addresses is read only at start: restart the server. The log and pg_settings.pending_restart tell you.
+A: **No.** listen_addresses is read only at start, so you have to restart the server. The log and pg_settings.pending_restart both tell you so.
 Q: Where should local settings go on Debian so that a package update cannot overwrite them?
-A: In a file under **/etc/postgresql/15/main/conf.d/** (or with ALTER SYSTEM, which writes postgresql.auto.conf).
+A: Put them in a file under **/etc/postgresql/15/main/conf.d/** (or use ALTER SYSTEM, which writes postgresql.auto.conf).
 :::
 
 ### 8. Backups
-- **Logical**: \`pg_dump\` writes one database as SQL (-Fp) or a compressed archive (-Fc) while it is in use, consistent at one moment. \`pg_restore\` lists (-l) and restores an archive, also selectively (-t TABLE, --data-only). Roles are cluster-wide and need \`pg_dumpall --globals-only\`. Simple and portable (also to a newer version), but a restore only brings back the state at the time of the dump.
-- **Physical**: \`pg_basebackup\` copies the whole cluster; together with archived **WAL** it allows **point-in-time recovery** (restore to 10:04, one minute before a mistake). Used for large databases and replicas.
+There are two kinds of backup, and they answer different needs:
+- **Logical**: \`pg_dump\` writes one database as SQL (-Fp) or as a compressed archive (-Fc). It does this while the database is in use, and the result is consistent at one moment. \`pg_restore\` lists (-l) and restores an archive, and it can do so selectively (-t TABLE, --data-only). Roles are cluster-wide, so they need \`pg_dumpall --globals-only\`. This method is simple and portable (also to a newer version), but a restore only brings back the state at the time of the dump.
+- **Physical**: \`pg_basebackup\` copies the whole cluster. Together with archived **WAL**, it allows **point-in-time recovery** (for example, restore to 10:04, one minute before a mistake). It's used for large databases and replicas.
 
-A backup counts only when a **restore** was tested: restore into a scratch database, check the rows, drop it. Watch the age of the newest backup, not only whether a file exists.
+A backup only counts once a **restore** has been tested. So restore into a scratch database, check the rows, and drop it. And watch the age of the newest backup, not only whether a file exists.
 
 :::practice
 Q: Which backup method lets you recover the database to 10:04, one minute before a DELETE without WHERE at 10:05?
 A: A **physical** backup (pg_basebackup) with **archived WAL** (point-in-time recovery). A nightly pg_dump only restores the state of the night.
 Q: pg_dump of one database: does it include the roles and their passwords?
-A: **No.** Roles belong to the cluster: save them with \`pg_dumpall --globals-only\`.
+A: **No.** Roles belong to the cluster, so you save them with \`pg_dumpall --globals-only\`.
 :::
 
 ### 9. Keeping it healthy
-- **VACUUM**: an UPDATE or DELETE leaves old row versions; autovacuum removes them in the background. Disabling it slowly bloats tables and, eventually, risks transaction-ID wraparound.
-- **Logs**: log_connections, failed logins, slow statements (log_min_duration_statement) belong in central logging.
-- **Updates**: minor versions (15.7 → 15.8) are package updates plus a restart; a major version (15 → 16) needs pg_upgradecluster (or dump and restore).
-- **Monitoring**: is it up (pg_isready), connections near max_connections, disk space of the data directory and WAL, age of the last backup, replication lag.
+- **VACUUM**: an UPDATE or DELETE leaves old row versions behind, and autovacuum removes them in the background. If you disable it, tables slowly bloat, and eventually you risk transaction-ID wraparound.
+- **Logs**: log_connections, failed logins and slow statements (log_min_duration_statement) belong in central logging.
+- **Updates**: a minor version (15.7 → 15.8) is a package update plus a restart. A major version (15 → 16) needs pg_upgradecluster (or a dump and restore).
+- **Monitoring**: here's what to watch. Is it up (pg_isready), are connections near max_connections, how much disk space is left for the data directory and WAL, how old is the last backup, and what is the replication lag.
 
 :::practice
 Q: What is the difference between updating 15.7 to 15.8 and moving from 15 to 16?
-A: A **minor** update (15.7 → 15.8) only needs the new packages and a restart; a **major** upgrade (15 → 16) changes the data format and needs pg_upgradecluster/pg_upgrade or a dump and restore.
+A: A **minor** update (15.7 → 15.8) only needs the new packages and a restart. A **major** upgrade (15 → 16) changes the data format, so it needs pg_upgradecluster/pg_upgrade or a dump and restore.
 Q: What does autovacuum clean up?
-A: Old **row versions** left behind by UPDATE and DELETE, so tables do not grow without end.
+A: It cleans up the old **row versions** that UPDATE and DELETE leave behind, so that tables don't grow without end.
 :::
 
 `,
@@ -362,19 +376,21 @@ A: Old **row versions** left behind by UPDATE and DELETE, so tables do not grow 
   ],
 
   configIntro: `
-Configuration is in three places:
-- **/etc/postgresql/15/main/postgresql.conf** (and **conf.d/*.conf**, and **postgresql.auto.conf** in the data directory, written by ALTER SYSTEM): how the server runs.
-- **/etc/postgresql/15/main/pg_hba.conf**: who may connect and how they authenticate.
-- **Inside the database**: roles, databases, ownership and GRANTs, changed with SQL and stored in the data directory.
+You'll find PostgreSQL's configuration in three places:
+- **/etc/postgresql/15/main/postgresql.conf** (and **conf.d/*.conf**, and **postgresql.auto.conf** in the data directory, written by ALTER SYSTEM): this is how the server runs.
+- **/etc/postgresql/15/main/pg_hba.conf**: this is who may connect and how they authenticate.
+- **Inside the database**: roles, databases, ownership and GRANTs. You change these with SQL, and they're stored in the data directory.
 
 ### Where a setting comes from
-\`SHOW listen_addresses\` gives the value in effect; \`SELECT name, setting, source, sourcefile, sourceline, pending_restart FROM pg_settings\` tells where it was set and whether a changed file still waits for a restart. The order is postgresql.conf, then conf.d (alphabetical), then postgresql.auto.conf: the last one wins, so an ALTER SYSTEM value overrides a file edit.
+Say a setting doesn't have the value you expect. Two queries help. \`SHOW listen_addresses\` gives you the value in effect. \`SELECT name, setting, source, sourcefile, sourceline, pending_restart FROM pg_settings\` tells you where it was set, and whether a changed file is still waiting for a restart.
+
+The files are read in this order: postgresql.conf, then conf.d (alphabetical), then postgresql.auto.conf. The last one wins, which means an ALTER SYSTEM value overrides a file edit.
 
 :::practice
 Q: You set listen_addresses in postgresql.conf, but SHOW listen_addresses after a restart still shows the old value. Where else could it be set?
-A: In a file in **conf.d/** or in **postgresql.auto.conf** (ALTER SYSTEM), which are read later and win. pg_settings.sourcefile tells which one.
+A: In a file in **conf.d/** or in **postgresql.auto.conf** (ALTER SYSTEM). Both are read later, so they win. pg_settings.sourcefile tells you which one it is.
 Q: Which SQL command writes a setting into postgresql.auto.conf?
-A: \`ALTER SYSTEM SET name = value;\` (then reload or restart, depending on the setting).
+A: \`ALTER SYSTEM SET name = value;\` (after that you reload or restart, depending on the setting).
 :::
 
 `,
@@ -408,58 +424,60 @@ A: \`ALTER SYSTEM SET name = value;\` (then reload or restart, depending on the 
 
   operateIntro: `
 ### Setting up a database for a new application
-The same recipe every time (Lab 7 walks through it):
-1. An **owner role** without LOGIN and the **database** owned by it; \`REVOKE CONNECT … FROM PUBLIC\`.
-2. The **schema**, created by (or handed over to) the owner.
-3. An **application role** with LOGIN and a SCRAM password, CONNECT, the table privileges it needs, and **default privileges** for future tables.
-4. **Network**: listen_addresses (restart), the firewall for the application servers only, a narrow **pg_hba.conf** line (reload).
-5. A **backup role** (pg_read_all_data), a scheduled pg_dump, and a **restore test**.
+You follow the same recipe every time (Lab 7 walks you through it):
+1. Create an **owner role** without LOGIN and the **database** owned by it, then run \`REVOKE CONNECT … FROM PUBLIC\`.
+2. Create the **schema** as the owner (or hand it over to the owner afterwards).
+3. Create an **application role** with LOGIN and a SCRAM password. Give it CONNECT, the table privileges it needs, and **default privileges** for future tables.
+4. Open the **network**: listen_addresses (restart), the firewall for the application servers only, and a narrow **pg_hba.conf** line (reload).
+5. Add a **backup role** (pg_read_all_data), a scheduled pg_dump, and a **restore test**.
 
 :::practice
 Q: Why should the application not log in as the role that owns its tables?
-A: The owner can do everything with the tables (drop, alter, grant): a bug or a stolen password would have all of that power. The application role gets only the privileges it uses.
+A: The owner can do everything with the tables (drop, alter, grant), so a bug or a stolen password would have all of that power. The application role gets only the privileges it uses.
 Q: Which statement makes tables created later by the owner readable by the application?
 A: \`ALTER DEFAULT PRIVILEGES FOR ROLE owner GRANT SELECT … ON TABLES TO app;\`
 :::
 
 ### Backups and restore drills
-- Schedule \`pg_dump -Fc\` with a read-only role; keep \`pg_dumpall --globals-only\` for the roles.
-- Monitor the **age** of the newest dump and the job's exit status (a failed job leaves yesterday's file in place).
-- Practise restores: list (\`pg_restore -l\`), restore into a scratch database, restore one table's rows (\`--data-only -t\`) when only some data was lost.
+- Schedule \`pg_dump -Fc\` with a read-only role, and keep \`pg_dumpall --globals-only\` for the roles.
+- Monitor the **age** of the newest dump and the job's exit status. Why both? Because a failed job leaves yesterday's file in place.
+- Practise restores. List the archive (\`pg_restore -l\`), restore into a scratch database, and restore one table's rows (\`--data-only -t\`) for the case when only some data was lost.
 
 :::practice
 Q: Only the rows of one table were deleted by mistake; other tables changed normally since the backup. How do you restore without losing the other changes?
-A: Restore **only that table's data** from the archive: \`pg_restore -d DB --data-only -t TABLE dumpfile\`, not the whole database.
+A: Restore **only that table's data** from the archive with \`pg_restore -d DB --data-only -t TABLE dumpfile\`, and not the whole database.
 Q: The backup file exists every morning. Why is that not enough to know the backup works?
-A: A failed job can leave an **old** file in place; check its age and the job's result, and test restores.
+A: A failed job can leave an **old** file in place. So check the file's age and the job's result, and test restores.
 :::
 
 ### Watching the server
-Check regularly: \`pg_lsclusters\` / \`pg_isready\`, sessions in \`pg_stat_activity\` against max_connections, the log for FATAL lines (failed logins, refused hosts), disk space of the data directory, and the last backup.
+Here's what to check regularly: \`pg_lsclusters\` / \`pg_isready\` to see that it's up, the sessions in \`pg_stat_activity\` against max_connections, the log for FATAL lines (failed logins, refused hosts), the disk space of the data directory, and the last backup.
 
 :::practice
 Q: Which query lists the current sessions with their user, database and client address?
 A: \`SELECT pid, usename, datname, client_addr, state FROM pg_stat_activity;\`
 Q: Where do you find why a client's login failed, beyond the client's one-line message?
-A: In the **server log** (/var/log/postgresql/postgresql-15-main.log): the FATAL line and its DETAIL with the matched pg_hba.conf line.
+A: In the **server log** (/var/log/postgresql/postgresql-15-main.log). Look for the FATAL line and its DETAIL, which names the matched pg_hba.conf line.
 :::
 
 `,
   troubleshootingIntro: `
 ### Follow the connection, then the statement
-1. **Is it running and listening?** \`pg_lsclusters\`, \`ss -tlnp | grep 5432\`, from the client \`pg_isready -h SERVER\`. Down: read the log (data directory, configuration). Listening on 127.0.0.1 only: listen_addresses (restart).
-2. **Does pg_hba.conf match?** "no pg_hba.conf entry for host …": add a narrow line and reload.
-3. **Does authentication succeed?** "password authentication failed": the server log's DETAIL tells wrong password, unknown role or an MD5 hash.
-4. **Role and database?** "not permitted to log in", "permission denied for database": LOGIN and CONNECT.
-5. **The statement?** "permission denied for table": \\dp and GRANT. Wrong or missing rows: the data, not the server; restore selectively.
+Work through the same checks the server makes, in the same order:
 
-Read the **server log** at every step: it says which pg_hba.conf line matched and why authentication failed.
+1. **Is it running and listening?** Run \`pg_lsclusters\` and \`ss -tlnp | grep 5432\`, and from the client \`pg_isready -h SERVER\`. If it's down, read the log (the data directory or the configuration). If it's listening on 127.0.0.1 only, the cause is listen_addresses (which needs a restart).
+2. **Does pg_hba.conf match?** "no pg_hba.conf entry for host …" means no line fits this client, so add a narrow line and reload.
+3. **Does authentication succeed?** With "password authentication failed", the server log's DETAIL tells you which it is: a wrong password, an unknown role or an MD5 hash.
+4. **Role and database?** "not permitted to log in" and "permission denied for database" point to LOGIN and CONNECT.
+5. **The statement?** For "permission denied for table", check with \\dp and fix it with GRANT. If rows are wrong or missing, the problem is the data, not the server, so restore selectively.
+
+Read the **server log** at every step. It says which pg_hba.conf line matched and why authentication failed.
 
 :::practice
 Q: A client gets "Connection refused" while psql on the server works. What do you check first?
-A: Where the server listens: \`ss -tlnp | grep 5432\` and \`SHOW listen_addresses\` (localhost only by default).
+A: Check where the server listens, with \`ss -tlnp | grep 5432\` and \`SHOW listen_addresses\` (it's localhost only by default).
 Q: A client gets "password authentication failed" with the right password. Where is the reason?
-A: In the **server log**: the DETAIL line (for example "does not have a valid SCRAM secret").
+A: It's in the **server log**: read the DETAIL line (for example "does not have a valid SCRAM secret").
 :::
 
 `,
@@ -496,58 +514,58 @@ A: In the **server log**: the DETAIL line (for example "does not have a valid SC
 // --- Primer -------------------------------------------------------------------------
 
 export const DATABASE_PRIMER: Primer = {
-  oneLiner: 'A **database server** keeps shared data in tables and lets applications read and change it over the network, after they **connect**, **log in** as a role and are **allowed** by the privileges an administrator granted.',
+  oneLiner: 'A **database server** keeps shared data in tables and lets applications read and change it over the network. Before they can, they have to **connect**, **log in** as a role, and be **allowed** by the privileges that an administrator granted.',
   analogy: `
-A company archive with a security desk. The building has one entrance (**listen_addresses** and port 5432); a guest list at the desk says who may come in from where and how they prove who they are (**pg_hba.conf**: the first line that fits your name and where you come from decides). Inside, each filing cabinet (**table**) has an owner, who decides who else may open which drawer (**GRANT**: read, add, change, remove).
+Picture a company archive with a security desk. The building has one entrance (**listen_addresses** and port 5432). At the desk there's a guest list that says who may come in from where, and how they prove who they are (**pg_hba.conf**: the first line that fits your name and where you come from decides). Inside, each filing cabinet (**table**) has an owner, and the owner decides who else may open which drawer (**GRANT**: read, add, change, remove).
 
-The night shift photocopies the archive (**pg_dump**); a copy you never tried to read back may be blank. And the archive itself is in a locked room that must belong to the archive staff (the **data directory** owned by postgres), or the doors do not open in the morning.`,
+The night shift photocopies the archive (**pg_dump**). But a copy you never tried to read back may be blank. And the archive itself sits in a locked room that must belong to the archive staff (the **data directory** owned by postgres). If it doesn't, the doors don't open in the morning.`,
   ideas: [
     {
       title: 'Cluster, databases, tables, roles',
-      explain: 'One server (cluster) holds several databases; each has tables; roles are the accounts, some can log in.',
-      example: 'On db01, `pg_lsclusters` shows 15/main; `sudo -u postgres psql -c "\\l"` lists inventory; in it, `\\dt` lists items, orders, suppliers; `\\du` lists webapp, backup, invowner.',
+      explain: 'One server (a cluster) holds several databases, and each database has tables. Roles are the accounts, and some of them can log in.',
+      example: `Let's look on db01. \`pg_lsclusters\` shows 15/main, and \`sudo -u postgres psql -c "\\l"\` lists inventory. Inside inventory, \`\\dt\` lists items, orders, suppliers, and \`\\du\` lists webapp, backup, invowner.`,
     },
     {
       title: 'Connecting: listen, pg_hba.conf, password',
-      explain: 'The server must listen on the network address, a pg_hba.conf line must match the client, and the role must authenticate.',
-      example: 'srv01 → db01:5432 matches `host inventory webapp 10.0.20.10/32 scram-sha-256`; the password comes from srv01\'s /root/.pgpass.',
+      explain: 'Three things have to be true. The server must listen on the network address, a pg_hba.conf line must match the client, and the role must authenticate.',
+      example: `srv01 → db01:5432 matches the line \`host inventory webapp 10.0.20.10/32 scram-sha-256\`, and the password comes from srv01's /root/.pgpass.`,
     },
     {
       title: 'Owners and GRANTs',
-      explain: 'Every table has an owner; everybody else needs privileges granted per table (or by default privileges for future tables).',
-      example: '`\\dp` shows `webapp=arwd/invowner` on items: webapp may SELECT (r), INSERT (a), UPDATE (w), DELETE (d).',
+      explain: 'Every table has an owner. Everybody else needs privileges, and those are granted per table (or by default privileges for future tables).',
+      example: `On items, \`\\dp\` shows \`webapp=arwd/invowner\`. Read it letter by letter: webapp may SELECT (r), INSERT (a), UPDATE (w), DELETE (d).`,
     },
     {
       title: 'Reload or restart',
-      explain: 'pg_hba.conf and most settings need a reload; listen_addresses, port and max_connections need a restart.',
-      example: '`systemctl reload postgresql` after editing pg_hba.conf; `systemctl restart postgresql` after changing listen_addresses.',
+      explain: 'pg_hba.conf and most settings only need a reload. A few need a restart: listen_addresses, port and max_connections.',
+      example: `Run \`systemctl reload postgresql\` after you edit pg_hba.conf, and \`systemctl restart postgresql\` after you change listen_addresses.`,
     },
     {
       title: 'Backups you have restored',
-      explain: 'pg_dump makes a consistent copy of one database; pg_restore lists it and restores all or part of it.',
-      example: '`pg_restore -l /var/backups/postgresql/inventory.dump` lists the tables; `pg_restore -d inventory --data-only -t orders …` brings back one table\'s rows.',
+      explain: 'pg_dump makes a consistent copy of one database. pg_restore lists what\'s in that copy and restores all of it or part of it.',
+      example: `\`pg_restore -l /var/backups/postgresql/inventory.dump\` lists the tables, and \`pg_restore -d inventory --data-only -t orders …\` brings back the rows of one table.`,
     },
   ],
   walkthrough: {
     title: 'The application on srv01 counts the items',
     steps: [
-      { label: 'Connect', detail: 'psql on srv01 opens TCP to db01.corp.lab:5432: PostgreSQL listens on all addresses (listen_addresses = \'*\') and the firewall allows 5432.' },
-      { label: 'Match pg_hba.conf', detail: 'Client 10.0.20.10, user webapp, database inventory: the line `host inventory webapp 10.0.20.10/32 scram-sha-256` matches first.' },
-      { label: 'Authenticate', detail: 'SCRAM exchange with the password from /root/.pgpass; the log says "connection authorized: user=webapp database=inventory".' },
-      { label: 'Check LOGIN and CONNECT', detail: 'webapp has LOGIN and CONNECT on inventory, so a backend process starts for this session.' },
-      { label: 'Run the query', detail: 'SELECT count(*) FROM items: webapp has SELECT on items, so the answer is 6.' },
+      { label: 'Connect', detail: `psql on srv01 opens a TCP connection to db01.corp.lab:5432. It gets through because PostgreSQL listens on all addresses (listen_addresses = '*') and the firewall allows 5432.` },
+      { label: 'Match pg_hba.conf', detail: `The client is 10.0.20.10, the user is webapp and the database is inventory. The line \`host inventory webapp 10.0.20.10/32 scram-sha-256\` is the first one that matches.` },
+      { label: 'Authenticate', detail: 'A SCRAM exchange follows, using the password from /root/.pgpass. The log then says "connection authorized: user=webapp database=inventory".' },
+      { label: 'Check LOGIN and CONNECT', detail: 'webapp has LOGIN, and it has CONNECT on inventory, so a backend process starts for this session.' },
+      { label: 'Run the query', detail: 'The query is SELECT count(*) FROM items. webapp has SELECT on items, so it gets the answer: 6.' },
     ],
   },
   misconceptions: [
-    { myth: 'If the database runs, clients on the network can reach it.', truth: 'By default PostgreSQL listens on localhost only: set listen_addresses and restart.' },
-    { myth: '"password authentication failed" always means a wrong password.', truth: 'It can also be an unknown role or an MD5-stored password: the server log\'s DETAIL says which.' },
-    { myth: 'Granting SELECT on the tables covers future tables too.', truth: 'Grants are per table; use ALTER DEFAULT PRIVILEGES (or pg_read_all_data for backups).' },
-    { myth: 'A backup file that exists is a working backup.', truth: 'It may be old or unreadable: check its age and test a restore.' },
+    { myth: 'If the database runs, clients on the network can reach it.', truth: 'By default PostgreSQL listens on localhost only. You have to set listen_addresses and restart.' },
+    { myth: '"password authentication failed" always means a wrong password.', truth: 'It can also be an unknown role or an MD5-stored password. The server log\'s DETAIL says which one it is.' },
+    { myth: 'Granting SELECT on the tables covers future tables too.', truth: 'Grants are per table. For future tables, use ALTER DEFAULT PRIVILEGES (or pg_read_all_data for backups).' },
+    { myth: 'A backup file that exists is a working backup.', truth: 'The file may be old or unreadable, so check its age and test a restore.' },
   ],
   checks: [
-    { q: 'Which file decides whether a client may connect, and how it authenticates?', a: 'pg_hba.conf (first matching line).' },
-    { q: 'Which setting makes PostgreSQL listen on the network, and what does changing it require?', a: 'listen_addresses; a restart.' },
-    { q: 'How do you open psql as the superuser on Debian?', a: 'sudo -u postgres psql (peer authentication over the Unix socket).' },
+    { q: 'Which file decides whether a client may connect, and how it authenticates?', a: 'pg_hba.conf (the first matching line decides).' },
+    { q: 'Which setting makes PostgreSQL listen on the network, and what does changing it require?', a: 'The setting is listen_addresses, and changing it requires a restart.' },
+    { q: 'How do you open psql as the superuser on Debian?', a: 'Run sudo -u postgres psql (it uses peer authentication over the Unix socket).' },
     { q: 'Which tool lists what is inside a custom-format backup?', a: 'pg_restore -l FILE.' },
   ],
 };

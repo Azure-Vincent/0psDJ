@@ -5,21 +5,23 @@ export const NFTABLES_LESSON: Lesson = {
   moduleId: 'D',
   title: 'Linux firewalls with nftables',
   level: 'intermediate',
-  summary: 'How the Linux kernel decides, packet by packet, whether traffic is accepted, dropped or rejected, and how to find which rule (on which machine) made that decision.',
+  summary: 'How the Linux kernel decides, one packet at a time, whether traffic is accepted, dropped or rejected, and how you find out which rule (on which machine) made that decision.',
   concepts: ['fw.stateful', 'fw.path', 'fw.persistence', 'net.cidr', 'net.icmp', 'tcp.handshake', 'svc.listening'],
 
   what: `
-**nftables** is the firewall built into the Linux kernel (since version 3.13) and the default on Debian 10+, RHEL 8+ and Ubuntu 21.10+. It replaces iptables, ip6tables, arptables and ebtables with one rule language and one command, \`nft\`.
+**nftables** is the firewall built into the Linux kernel (since version 3.13). It's the default on Debian 10+, RHEL 8+ and Ubuntu 21.10+. Before it, Linux had four separate tools: iptables, ip6tables, arptables and ebtables. nftables replaces all of them with one rule language and one command, \`nft\`.
 
-Each rule matches fields you know from [addresses and routing](#/lesson/ipnet/what) and [ports and TCP](#/lesson/transport/what) (an address, a port, a protocol) and gives a verdict: **accept**, **drop** or **reject**. A firewall is used to:
-- Expose only the services a server is meant to offer (default-deny inbound).
-- Separate networks on a Linux router or firewall (what may cross from the LAN to the servers).
-- Rate-limit, log and count traffic, and translate addresses (NAT).
+How does a rule work? Each rule matches fields you already know from [addresses and routing](#/lesson/ipnet/what) and [ports and TCP](#/lesson/transport/what) (an address, a port, a protocol). When a packet matches, the rule gives a verdict: **accept**, **drop** or **reject**.
+
+Here's what you use a firewall for:
+- Exposing only the services a server is meant to offer (default-deny inbound, which means everything inbound is blocked unless a rule allows it).
+- Separating networks on a Linux router or firewall (deciding what may cross from the LAN to the servers).
+- Rate-limiting, logging and counting traffic, and translating addresses (NAT).
 
 ### Where you meet it
 - Directly, as \`/etc/nftables.conf\` on Debian servers and routers.
-- Underneath **firewalld** (RHEL, Fedora), **UFW** (Ubuntu, through iptables-nft), Docker and Kubernetes networking, and Linux firewall appliances.
-- Through \`iptables\` commands that are really **iptables-nft**: a compatibility front-end writing nftables rules.
+- Underneath other tools, where you may not notice it: **firewalld** (RHEL, Fedora), **UFW** (Ubuntu, through iptables-nft), Docker and Kubernetes networking, and Linux firewall appliances.
+- Through \`iptables\` commands that are really **iptables-nft**. That's a compatibility front-end: you type the old iptables syntax, and it writes nftables rules.
 
 :::practice
 Q: On a Ubuntu server you run \`ufw allow 443\`. Which firewall actually filters the packets?
@@ -29,15 +31,17 @@ A: **firewalld**.
 :::
 
 ### What it is not
-- It does not make a closed service reachable: if nothing listens on a port, the kernel answers RST regardless of the firewall.
+A firewall does less than people often assume, so let's be clear about its limits:
+
+- It doesn't make a closed service reachable. If nothing listens on a port, the kernel answers RST regardless of the firewall.
 - It only sees packets that reach the machine. Traffic blocked on a router never arrives, so the server's counters stay at zero.
-- It is not the only filter on the path: the client's output chain, every router's forward chain and the server's input chain all have a say.
+- It isn't the only filter on the path. The client's output chain, every router's forward chain and the server's input chain all have a say.
 
 > Simulated (nftables 1.0.6 on Debian 12): tables/chains/rules, the ip and inet families, conntrack states, counters, log, accept/drop/reject/jump/return verdicts and the text formats of \`nft list ruleset\` and \`/etc/nftables.conf\`.
 
 :::practice
 Q: A port is allowed in the input chain, but clients get "Connection refused". Can the firewall be the cause?
-A: Not if it has no reject rule for it: "refused" with an allowing rule means **nothing listens** on that port, and the kernel answers RST. Check \`ss -tlnp\`.
+A: Not if it has no reject rule for it. "Refused" with an allowing rule means **nothing listens** on that port, and the kernel answers RST. Check \`ss -tlnp\`.
 Q: A server's input chain counters for port 443 stay at 0 while a client tests. What does that tell you?
 A: Either the packets never **reached** the server (a router's forward chain, the client's output chain or routing stopped them on the way), or an **earlier rule** in the same input chain dropped them before the port 443 rule. tcpdump on the server tells the two apart; \`nft -a list ruleset\` shows which counter moved.
 :::
@@ -45,7 +49,7 @@ A: Either the packets never **reached** the server (a router's forward chain, th
 
   internals: `
 ### Netfilter hooks: where packets are inspected
-Every IPv4 packet passes a fixed set of kernel hooks:
+The kernel inspects packets at a fixed set of points called hooks. Every IPv4 packet passes through some of them, and which ones depends on where the packet comes from and where it's going:
 
 | Packet | Hooks it traverses |
 |---|---|
@@ -53,56 +57,64 @@ Every IPv4 packet passes a fixed set of kernel hooks:
 | Arriving, to be routed elsewhere | prerouting → *routing decision* → **forward** → postrouting → out |
 | Generated by this host | **output** → *routing decision* → postrouting → out |
 
-The routing decision after prerouting is what sends a packet to **input** (destination is one of my addresses) or **forward** (not mine, and \`net.ipv4.ip_forward=1\`). A server's firewall is almost entirely its input chain; a router's is its forward chain.
+Look at the routing decision after prerouting. That's the point where the kernel sends a packet to **input** (the destination is one of my addresses) or to **forward** (it's not mine, and \`net.ipv4.ip_forward=1\`).
+
+This tells you where to put your rules. A server's firewall is almost entirely its input chain. A router's firewall is its forward chain.
 
 :::practice
 Q: A web server (not a router) must allow HTTPS from clients. In which hook's chain do you put the rule?
 A: **input**: the packets are addressed to the server itself.
 Q: A router must stop office PCs from reaching the server network. Which chain on the router sees that traffic?
-A: **forward**: the packets are not for the router, they are routed through it.
+A: **forward**: the packets aren't for the router, they are routed through it.
 :::
 
 ### Tables, chains, rules
-- A **table** has a family: \`ip\` (IPv4), \`ip6\`, \`inet\` (both), \`arp\`, \`bridge\`, \`netdev\`. Tables are just namespaces; the name \`filter\` has no special meaning.
-- A **base chain** attaches to a hook: \`type filter hook input priority filter; policy drop;\`. Several base chains may hook the same point; they run in **priority** order (lower first: conntrack −200, dstnat −100, filter 0, srcnat 100).
-- A **regular chain** has no hook and runs only when a rule does \`jump name\` (returns at the end) or \`goto name\` (does not return).
-- **Rules are evaluated top to bottom.** Each rule is a list of match expressions (\`ip saddr 10.0.10.0/24 tcp dport 22\`) followed by statements. Non-terminal statements (\`counter\`, \`log\`) do their work and evaluation continues; a **verdict** (\`accept\`, \`drop\`, \`reject\`) ends evaluation of that chain.
-- If no rule gives a verdict, the chain **policy** applies. Accept in one base chain does not bypass another base chain on the same hook; **drop is final everywhere**.
+A ruleset is built from three things, one inside the other:
+
+- A **table** has a family: \`ip\` (IPv4), \`ip6\`, \`inet\` (both), \`arp\`, \`bridge\`, \`netdev\`. Tables are only namespaces, containers that hold chains. The name \`filter\` has no special meaning.
+- A **base chain** attaches to a hook: \`type filter hook input priority filter; policy drop;\`. Several base chains may hook the same point. When they do, they run in **priority** order, lower first: conntrack −200, dstnat −100, filter 0, srcnat 100.
+- A **regular chain** has no hook. It runs only when a rule does \`jump name\` (which returns at the end) or \`goto name\` (which does not return).
+- **Rules are evaluated top to bottom.** Each rule is a list of match expressions (\`ip saddr 10.0.10.0/24 tcp dport 22\`) followed by statements. Some statements are non-terminal (\`counter\`, \`log\`): they do their work and evaluation continues. A **verdict** (\`accept\`, \`drop\`, \`reject\`) is different: it ends evaluation of that chain.
+- If no rule gives a verdict, the chain **policy** applies. One more thing to remember: an accept in one base chain doesn't bypass another base chain on the same hook, but **drop is final everywhere**.
 
 :::practice
 Q: Chain \`input\` has policy drop and the rules: \`tcp dport 22 counter\`, then \`tcp dport 22 accept\`. What happens to an SSH SYN, and what does the first rule do?
 A: It is **accepted** by the second rule. The first rule only counts it: \`counter\` is not a verdict, so evaluation continues.
 Q: Two base chains hook input: one from your ruleset (accepts port 80) and one generated by another tool (drops everything not listed, port 80 not listed). Is port 80 reachable?
-A: **No.** Every base chain on a hook must accept the packet; an accept in one does not skip the other, and a drop is final.
+A: **No.** Every base chain on a hook must accept the packet. An accept in one doesn't skip the other, and a drop is final.
 :::
 
 ### Connection tracking (conntrack)
-Before the filter runs, conntrack classifies every packet against its table of flows:
+Before the filter runs, a part of the kernel called conntrack looks at every packet. It keeps a table of flows (conversations it has seen) and classifies each packet against that table:
+
 - **new**: the first packet of a flow (a TCP SYN, a first UDP datagram).
 - **established**: a packet of a flow that has seen traffic in both directions (or the reply direction of one).
-- **related**: a new flow or ICMP error belonging to an existing one (e.g. "port unreachable" quoting your UDP packet).
-- **invalid**: cannot be classified (out-of-window TCP, malformed).
+- **related**: a new flow or ICMP error that belongs to an existing one (e.g. "port unreachable" quoting your UDP packet).
+- **invalid**: a packet that can't be classified (out-of-window TCP, malformed).
 
-This is what makes a firewall **stateful**: one rule, \`ct state established,related accept\`, admits all replies to connections that were allowed in the first place, so you only write rules for *new* connections. Without it, replies to connections the host itself opens (DNS answers, package downloads) are dropped, while inbound services still appear to work.
+This is what makes a firewall **stateful**. One rule, \`ct state established,related accept\`, admits all replies to connections that were allowed in the first place. So you only write rules for *new* connections.
 
-A **stateless** alternative such as \`udp sport 53 accept\` ("accept DNS replies") is a hole: anyone can send a packet *from* port 53. The same goes for "accept everything from the DNS server" (\`ip saddr 10.0.10.53 accept\`): it opens **every** port to that host, and source addresses can be faked for one-way traffic. Connection state is the right test for replies.
+What happens without that rule? Replies to connections the host itself opens (DNS answers, package downloads) are dropped, while inbound services still appear to work. That combination is confusing if you don't expect it.
+
+You might think of a **stateless** alternative, such as \`udp sport 53 accept\` ("accept DNS replies"). That's a hole: anyone can send a packet *from* port 53. The same goes for "accept everything from the DNS server" (\`ip saddr 10.0.10.53 accept\`). It opens **every** port to that host, and source addresses can be faked for one-way traffic. Connection state is the right test for replies.
 
 :::practice
 Q: A server's first rule is \`ct state established,related accept\`. The server runs \`apt update\`. Which conntrack state do the replies from the mirror have, and which rule admits them?
-A: They are **established** (replies to a connection the server opened), so the first rule admits them; no extra rule for the mirror is needed.
+A: They are **established** (replies to a connection the server opened), so the first rule admits them. No extra rule for the mirror is needed.
 Q: Classify: (a) a TCP SYN to port 443, (b) an ICMP "port unreachable" quoting a UDP packet the host sent.
 A: (a) **new**: the first packet of a flow. (b) **related**: an ICMP error that belongs to an existing flow.
 :::
 
 ### Writing a rule step by step
-Build a rule from left to right by answering three questions about the traffic you want to allow:
-1. **From where?** \`ip saddr 10.0.10.0/24\` (a network), \`ip saddr 10.0.99.7\` (one host). Several sources go in a **set** in braces: \`ip saddr { 10.0.10.0/24, 172.16.5.9 }\`. A set matches if any element matches.
-2. **Which protocol and port?** \`tcp dport 22\` or \`udp dport 123\`. Several ports also go in a set: \`tcp dport { 80, 443 }\`. For a service that uses the **same port over both TCP and UDP** (DNS, Kerberos), either write two rules, or match both protocols at once with \`meta l4proto { tcp, udp } th dport 88\` (Kerberos) ("th" means "transport header", which works for TCP and UDP alike).
+You build a rule from left to right. To do that, answer three questions about the traffic you want to allow:
+
+1. **From where?** \`ip saddr 10.0.10.0/24\` (a network), \`ip saddr 10.0.99.7\` (one host). If you have several sources, put them in a **set** in braces: \`ip saddr { 10.0.10.0/24, 172.16.5.9 }\`. A set matches if any element matches.
+2. **Which protocol and port?** \`tcp dport 22\` or \`udp dport 123\`. Several ports also go in a set: \`tcp dport { 80, 443 }\`. Some services use the **same port over both TCP and UDP** (DNS, Kerberos). For those, either write two rules, or match both protocols at once with \`meta l4proto { tcp, udp } th dport 88\` (Kerberos). The "th" means "transport header", which works for TCP and UDP alike.
 3. **What to do?** \`accept\`, \`drop\` or \`reject\`.
 
-Example: allow syslog over both TCP and UDP from two networks: \`ip saddr { 10.0.10.0/24, 10.0.20.0/24 } meta l4proto { tcp, udp } th dport 514 accept\`. Everything this rule does not match falls through to the next rule and finally to the chain's policy, so with \`policy drop\` you only describe what is allowed.
+Let's put the three answers together. Say you want to allow syslog over both TCP and UDP from two networks: \`ip saddr { 10.0.10.0/24, 10.0.20.0/24 } meta l4proto { tcp, udp } th dport 514 accept\`. Everything this rule doesn't match falls through to the next rule and finally to the chain's policy. So with \`policy drop\` you only describe what is allowed.
 
-Watch the order: rules are checked top to bottom and the first verdict wins, so a broad \`accept\` above a narrow \`drop\` makes the drop dead code. Put the narrow rule first.
+Watch the order. Rules are checked top to bottom and the first verdict wins, so a broad \`accept\` above a narrow \`drop\` makes the drop dead code: it can never match. Put the narrow rule first.
 
 :::practice
 Q: Write one rule that allows NTP (UDP 123) from 10.0.30.0/24 and 10.0.40.0/24.
@@ -112,6 +124,8 @@ A: Never: the broad accept matches first. Put the narrow **drop rule first**, th
 :::
 
 ### Drop vs reject: what the client sees
+Both drop and reject block the packet. The difference is what goes back to the sender, and that decides what the person at the client sees:
+
 | Rule | What goes back | Client symptom |
 |---|---|---|
 | \`drop\` (or policy drop) | nothing | TCP: SYN retransmissions, then "Connection timed out". UDP: application timeout |
@@ -119,7 +133,7 @@ A: Never: the broad accept matches first. Put the narrow **drop rule first**, th
 | \`reject\` (inet family, TCP) | TCP RST; ICMP port-unreachable for other protocols | "Connection refused" |
 | \`reject with icmpx type admin-prohibited\` | ICMP type 3 code 13 | "No route to host" (EHOSTUNREACH), misleadingly |
 
-Drop hides the host from scanners but makes legitimate failures slow and ambiguous; reject fails fast and is friendlier inside a network you control.
+Which should you choose? Drop hides the host from scanners, but it makes legitimate failures slow and ambiguous. Reject fails fast, and it's friendlier inside a network you control.
 
 :::practice
 Q: A port is protected by \`tcp dport 3306 reject with tcp reset\`. What does a client trying to connect see, and how fast?
@@ -129,42 +143,46 @@ A: Drop sends nothing back, so the client waits for its whole connect timeout be
 :::
 
 ### Persistence
-Rules added with \`nft add rule …\` live in the kernel only. On Debian, \`nftables.service\` loads \`/etc/nftables.conf\` at boot (\`nft -f\`), and:
-- \`systemctl reload nftables\` runs \`nft -f /etc/nftables.conf\` **atomically**: if the file has an error, nothing changes.
-- \`systemctl restart nftables\` first runs \`ExecStop=nft flush ruleset\`. If the file then fails to load, you are left with **no firewall at all**.
-- A file normally starts with \`flush ruleset\` so that loading it replaces, rather than adds to, what is in the kernel.
-- Check a file without applying it: \`nft -c -f /etc/nftables.conf\`.
+Rules you add with \`nft add rule …\` live in the kernel only, so they're gone after a reboot. To keep rules, they have to be in a file that gets loaded at boot. On Debian, \`nftables.service\` loads \`/etc/nftables.conf\` at boot (\`nft -f\`). Here's how that service behaves:
+
+- \`systemctl reload nftables\` runs \`nft -f /etc/nftables.conf\` **atomically**: the whole file is applied in one step, so if the file has an error, nothing changes.
+- \`systemctl restart nftables\` first runs \`ExecStop=nft flush ruleset\`. If the file then fails to load, you're left with **no firewall at all**.
+- A file normally starts with \`flush ruleset\`. That way, loading it replaces what's in the kernel, rather than adding to it.
+- You can check a file without applying it: \`nft -c -f /etc/nftables.conf\`.
 
 :::practice
 Q: You added \`nft add rule inet filter input tcp dport 8080 accept\`. What happens to it at the next reboot?
 A: It is **lost**: it lived only in the kernel. Add it to /etc/nftables.conf to make it permanent.
-Q: Which is safer after editing /etc/nftables.conf, \`systemctl reload nftables\` or \`restart\`, and why?
-A: **reload**: it loads the file atomically, so a broken file changes nothing. restart first flushes the ruleset; if the file then fails to load, you have no firewall at all.
+Q: Which is safer after you edit /etc/nftables.conf, \`systemctl reload nftables\` or \`restart\`, and why?
+A: **reload**: it loads the file atomically, so a broken file changes nothing. restart first flushes the ruleset, and if the file then fails to load, you have no firewall at all.
 :::
 
 ### iptables, UFW and firewalld
-\`iptables\` on modern distributions is **iptables-nft**: it creates nftables tables named like the old ones (\`ip filter\`, …). It cannot display rules created natively in an \`inet\` table, so \`iptables -L\` may show empty ACCEPT chains on a host that is filtering heavily. UFW and firewalld generate rules for you; mixing them with hand-written rulesets leads to several sets of base chains on the same hook, all of which must accept a packet.
+On modern distributions, \`iptables\` is really **iptables-nft**. It creates nftables tables named like the old ones (\`ip filter\`, …). There's a catch: it can't display rules created natively in an \`inet\` table. So \`iptables -L\` may show you empty ACCEPT chains on a host that is filtering heavily.
+
+UFW and firewalld generate rules for you. If you mix them with hand-written rulesets, you end up with several sets of base chains on the same hook, and all of them must accept a packet.
 
 :::practice
 Q: \`iptables -L\` shows empty chains with policy ACCEPT, but a port is blocked. Which command shows the real rules?
-A: \`nft list ruleset\`. iptables-nft cannot display rules created natively in an inet table.
+A: \`nft list ruleset\`. iptables-nft can't display rules created natively in an inet table.
 Q: Why is mixing UFW with a hand-written /etc/nftables.conf risky?
 A: Each creates its own base chains on the same hooks, and a packet must be accepted by **all** of them. Rules then interact in ways neither file shows on its own.
 :::
 
 ### Finding out which filter dropped a packet
-1. Classify the symptom (timeout = drop somewhere; refused = RST; no route = ICMP).
+When a connection is blocked, there may be several firewalls on the path. Here's how you narrow it down to one of them, and then to one rule:
+
+1. Classify the symptom (timeout = a drop somewhere; refused = RST; no route = ICMP).
 2. Capture at the destination (\`tcpdump\`). If nothing arrives, the drop is before the server: a router's forward chain or the client's output chain.
-3. On the device that receives it, list rules **with counters and handles** (\`nft -a list ruleset\`), repeat the test, see which counter moves. Add \`log prefix "…"\` to a suspicious rule and read \`journalctl -k\`.
-4. Reason about prefixes precisely: \`10.0.10.0/23\` is 10.0.10.0–10.0.11.255. Use the calculator below.
+3. On the device that receives the packet, list the rules **with counters and handles** (\`nft -a list ruleset\`), repeat the test, and see which counter moves. You can also add \`log prefix "…"\` to a suspicious rule and read \`journalctl -k\`.
+4. Reason about prefixes precisely: \`10.0.10.0/23\` is 10.0.10.0–10.0.11.255, which covers more than you might guess at a glance. Use the calculator below.
 
 :::practice
 Q: A client times out connecting to a server. tcpdump on the server shows the SYNs arriving and nothing leaving. Where is the drop?
-A: On the **server itself**: its input chain drops the SYNs (or it cannot route the reply). Look at \`nft -a list ruleset\` counters on the server.
+A: On the **server itself**: its input chain drops the SYNs (or it cannot route the reply). Look at the \`nft -a list ruleset\` counters on the server.
 Q: How do you find which rule is matching a test connection?
 A: Run \`nft -a list ruleset\`, repeat the test, run it again and see **which counter went up**; or add \`log prefix "..."\` to a suspicious rule and read \`journalctl -k\`.
 :::
-
 `,
 
   deployment: [
@@ -223,7 +241,9 @@ A: Run \`nft -a list ruleset\`, repeat the test, run it again and see **which co
   ],
 
   configIntro: `
-\`/etc/nftables.conf\` is a script for \`nft -f\`. Most rulesets follow the same skeleton; the table below explains each part, its default and its security impact. Use the **packet tester** to load any ruleset and see, rule by rule, how a packet you describe would be evaluated: it uses the same evaluator as the simulator, without touching counters.
+\`/etc/nftables.conf\` is a script for \`nft -f\`: the command reads the file and loads what it describes. Most rulesets follow the same skeleton, and the table below explains each part, its default and its security impact.
+
+Use the **packet tester** to load any ruleset and see, rule by rule, how a packet you describe would be evaluated. It uses the same evaluator as the simulator, and it doesn't touch the counters.
 `,
 
   configFiles: [
@@ -263,11 +283,11 @@ A: Run \`nft -a list ruleset\`, repeat the test, run it again and see **which co
 
   troubleshootingIntro: `
 ### Which filter, which rule?
-A blocked connection is only useful information once you know **which** firewall dropped it and **which** rule did it. Work in this order:
+Knowing that a connection is blocked doesn't help you much on its own. It becomes useful information once you know **which** firewall dropped it and **which** rule did it. Work in this order:
 
-1. **Classify the symptom.** A timeout means something dropped the packet (or the reply cannot get back). "Connection refused" means a reset came back: nothing listens, or a rule rejects with a TCP reset. "No route to host" means an ICMP unreachable or administratively-prohibited message came back (a reject rule), or ARP failed.
-2. **Find how far the packet gets.** Run \`tcpdump\` on the destination while you test. Nothing arrives: the problem is on the path (a router's forward chain, or the client's own output chain). It arrives but there is no reply: this host drops it (its input chain) or cannot route the reply.
-3. **Find the rule.** Run \`nft -a list ruleset\`, repeat the test, and run it again: the rule whose counter went up is the one that acted. Remember the order of evaluation: rules are checked top to bottom and the first verdict wins; the "established,related" rule usually comes first; the chain's policy catches everything that matched nothing.
+1. **Classify the symptom.** A timeout means something dropped the packet (or the reply can't get back). "Connection refused" means a reset came back: either nothing listens, or a rule rejects with a TCP reset. "No route to host" means an ICMP unreachable or administratively-prohibited message came back (a reject rule), or ARP failed.
+2. **Find how far the packet gets.** Run \`tcpdump\` on the destination while you test. If nothing arrives, the problem is on the path (a router's forward chain, or the client's own output chain). If it arrives but there's no reply, this host drops it (its input chain) or can't route the reply.
+3. **Find the rule.** Run \`nft -a list ruleset\`, repeat the test, and run it again. The rule whose counter went up is the one that acted. Keep the order of evaluation in mind as you read: rules are checked top to bottom and the first verdict wins, the "established,related" rule usually comes first, and the chain's policy catches everything that matched nothing.
 4. **Fix the saved file**, check it with \`nft -c -f /etc/nftables.conf\`, and apply it with \`systemctl reload nftables\` (which swaps the whole ruleset in one step). Then verify both what must work **and** what must stay blocked.
 5. **Do not fix it by opening everything.** A policy of accept, a blanket accept rule, or a rule based on the source port "works", but it removes the protection the firewall was there for. Ticket checks will reject it.
 
@@ -277,7 +297,6 @@ A: A **reject** rule that answers with ICMP unreachable or admin-prohibited (or 
 Q: Why is a policy of accept a bad way to "fix" a blocked service?
 A: It removes the protection the firewall exists for: every port becomes reachable. Add the narrow rule for the service instead.
 :::
-
 `,
 
   errorMap: [

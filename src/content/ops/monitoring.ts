@@ -150,48 +150,54 @@ export const MONITORING_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Monitoring and alerting (Prometheus, SNMP)',
   level: 'intermediate',
-  summary: 'Watch servers and network devices and get told when something is wrong: metrics and exporters, Prometheus scrapes and PromQL, alert rules, Alertmanager routing, silences and notifications, SNMP v2c and v3, baselines and alert fatigue, and the failures of each link.',
+  summary: 'You\'ll learn to watch servers and network devices and to get told when something is wrong. We go through metrics and exporters, Prometheus scrapes and PromQL, alert rules, Alertmanager routing, silences and notifications, SNMP v2c and v3, baselines and alert fatigue, and the failures of each link.',
   concepts: ['mon.metrics', 'mon.alerting', 'mon.snmp', 'fw.path'],
   what: `
-A **monitoring system** answers questions such as "is srv01 up?", "when will bak01's backup disk be full?" and "did last night's backups run?". It should find problems **before** the users do, and it keeps the **history** needed to understand an incident afterwards.
+A **monitoring system** answers questions such as "is srv01 up?", "when will bak01's backup disk be full?" and "did last night's backups run?". It has two jobs. It should find problems **before** the users do, and it keeps the **history** you need to understand an incident afterwards.
 
-It reads what you would check by hand: services ([systemd](#/lesson/systemd/what)), disks, interfaces, logs ([central logging](#/lesson/logging/what)), backups ([restic](#/lesson/backup/what)).
+What does it look at? The same things you'd check by hand: services ([systemd](#/lesson/systemd/what)), disks, interfaces, logs ([central logging](#/lesson/logging/what)) and backups ([restic](#/lesson/backup/what)).
 
 ### Metrics, logs and checks
-- **Metrics**: numbers over time (free disk space, requests per second, a service's state). Cheap to collect and store, good for trends, thresholds and graphs.
-- **Logs**: events with text (central logging). Good for the *why*.
-- **Checks**: "is it working right now?" (ping, an HTTP request, SNMP): the oldest form, still how scoring engines and simple tools work.
+A monitoring system works with three kinds of data, and each one is good at something different.
+
+- **Metrics**: numbers over time (free disk space, requests per second, a service's state). They're cheap to collect and store, which makes them good for trends, thresholds and graphs.
+- **Logs**: events with text (that's central logging). They're good for the *why*.
+- **Checks**: these ask "is it working right now?" (a ping, an HTTP request, SNMP). It's the oldest form of monitoring, and it's still how scoring engines and simple tools work.
 
 :::practice
 Q: Which kind of data tells you that the backup disk grows by about 2 GB a day: metrics or logs?
 A: **Metrics**: values over time show the trend (and let you predict when the disk will be full).
-Q: Why is "the users will tell us" not a monitoring strategy?
-A: Users notice late, report vaguely, and nobody tells you about problems that have not hurt anyone yet (a disk at 85%, failing backups, a dying fan).
+Q: Why isn't "the users will tell us" a monitoring strategy?
+A: Users notice late, they report vaguely, and nobody tells you about problems that haven't hurt anyone yet (a disk at 85%, failing backups, a dying fan).
 :::
 
 ### Pull and push
-- **Pull**: **Prometheus** connects to every target (node_exporter on TCP 9100) and fetches (**scrapes**) its metrics; **SNMP** polling also pulls. The server knows when a target stops answering (up = 0).
-- **Push**: **SNMP traps**, syslog and many agents send to a central server. Works through firewalls that only allow outgoing connections.
+How do the numbers get to the monitoring server? There are two models, and the difference is who starts the connection.
+
+- **Pull**: the server goes and asks. **Prometheus** connects to every target (node_exporter on TCP 9100) and fetches its metrics: it **scrapes** them. **SNMP** polling also pulls. The advantage is that the server knows when a target stops answering (up = 0).
+- **Push**: the target sends. **SNMP traps**, syslog and many agents send to a central server. This works through firewalls that only allow outgoing connections.
 
 :::practice
 Q: A target stops answering. Which model notices this directly: pull or push?
 A: **Pull**: the scrape fails, so the monitoring server knows immediately (up = 0). With push, silence looks the same as "nothing to report".
-Q: Which port does Prometheus connect to on a Linux server running node_exporter?
+Q: Which port does Prometheus connect to on a Linux server that runs node_exporter?
 A: TCP **9100**.
 :::
 
 ### The pieces
-- **Exporters**: node_exporter serves a machine's metrics on :9100.
-- **Prometheus**: scrapes, stores time series, evaluates **rules**.
-- **Alertmanager**: turns firing alerts into notifications (group, silence, route, send).
-- **SNMP** agents (snmpd) on devices, polled by a manager.
-- **Dashboards** (Grafana) draw the time series; this lab uses PromQL from the command line.
+Here are the parts, in the order the data passes through them:
 
-In the lab:
+- **Exporters**: node_exporter serves a machine's metrics on :9100.
+- **Prometheus**: it scrapes the exporters, stores the time series, and evaluates **rules**.
+- **Alertmanager**: it turns firing alerts into notifications (group, silence, route, send).
+- **SNMP** agents (snmpd) on devices, which a manager polls.
+- **Dashboards** (Grafana) draw the time series. This lab uses PromQL from the command line instead.
+
+And here's how those parts are laid out in the lab:
 - **mon01** (10.0.20.55) runs **Prometheus** (:9090) and **Alertmanager** (:9093).
-- **node_exporter** runs on srv01, db01, fs01, mail01, bak01, log01 and mon01; each server's firewall lets only mon01 reach TCP 9100.
-- Six alert rules watch availability, disks, load, time, failed units and backup age (the backup jobs publish their last success through the textfile collector).
-- Pages (severity=page) go to **oncall@corp.lab**, tickets to **ops-tickets@corp.lab**, both delivered by **mail01** into the ops mailbox.
+- **node_exporter** runs on srv01, db01, fs01, mail01, bak01, log01 and mon01. Each server's firewall lets only mon01 reach TCP 9100.
+- Six alert rules watch availability, disks, load, time, failed units and backup age. (For the backup age, the backup jobs publish their last success through the textfile collector.)
+- Pages (severity=page) go to **oncall@corp.lab** and tickets go to **ops-tickets@corp.lab**. Both are delivered by **mail01** into the ops mailbox.
 - mon01 polls **rtr01** by **SNMP** (community corp-mon, or the v3 user monitor). **Lab 9** brings a new server under monitoring.
 
 > Simulated: node_exporter 1.5 (including the systemd and textfile collectors), Prometheus 2.42 (prometheus.yml validation, scrapes, reload versus restart, the HTTP API), a PromQL subset (selectors, operators, aggregations, rate, increase, *_over_time, predict_linear, absent), alert rules, Alertmanager 0.25 (routes, grouping, inhibit rules, silences, email), promtool and amtool, net-snmp 5.9.3 (snmpd with v2c communities and v3 users, snmpget/snmpwalk/snmpbulkwalk). Not simulated: long history (only the last few samples per series are kept), Grafana, remote storage, service discovery, SNMP traps.
@@ -199,7 +205,7 @@ In the lab:
 :::practice
 Q: In the lab, where does a page for "srv01 is down" end up?
 A: Prometheus on mon01 fires **InstanceDown**, Alertmanager routes it to **oncall@corp.lab**, and mail01 delivers it to the **ops mailbox**.
-Q: Which machine in the lab is polled by SNMP, and from where?
+Q: Which machine in the lab is polled by SNMP, and where is it polled from?
 A: **rtr01**, polled from **mon01**.
 :::
 
@@ -207,11 +213,15 @@ A: **rtr01**, polled from **mon01**.
 
   internals: `
 ### 1. Time series and labels
-A **time series** is a metric name plus a set of **labels**, with a value at each point in time:
+A **time series** is a metric name plus a set of **labels**, with a value at each point in time. Here's one:
 \`\`\`
 node_filesystem_avail_bytes{instance="bak01.corp.lab:9100", job="node", mountpoint="/srv/backup", device="/dev/vdb1", fstype="ext4"}
 \`\`\`
-**instance** and **job** are added by Prometheus from the scrape configuration; the others come from the exporter. Labels let one query cover many machines (\`node_filesystem_avail_bytes{mountpoint="/"}\`) or pick one. Metric **types**: a **counter** only goes up (node_network_receive_bytes_total, reset at reboot): use rate(); a **gauge** goes up and down (node_load1, free bytes).
+Where do the labels come from? **instance** and **job** are added by Prometheus itself, from the scrape configuration. The others come from the exporter. Labels are what let one query cover many machines (\`node_filesystem_avail_bytes{mountpoint="/"}\`) or pick out one.
+
+Metrics also come in **types**, and you need to know two of them:
+- A **counter** only goes up (node_network_receive_bytes_total, which is reset at reboot). The raw value isn't very useful, so you use rate() on it.
+- A **gauge** goes up and down (node_load1, free bytes).
 
 :::practice
 Q: Is node_cpu_seconds_total a counter or a gauge, and how do you turn it into something useful?
@@ -221,36 +231,43 @@ A: **job** (the scrape_configs job_name) and **instance** (the target's host:por
 :::
 
 ### 2. Exporters and scrapes
-An exporter answers \`GET /metrics\` with plain text:
+An exporter is a small web server. It answers \`GET /metrics\` with plain text, like this:
 \`\`\`
 # HELP node_load1 1m load average.
 # TYPE node_load1 gauge
 node_load1 0.21
 \`\`\`
-node_exporter's **collectors** read /proc, /sys and friends; the **systemd collector** (off by default, \`--collector.systemd\`) reports every unit's state; the **textfile collector** reads *.prom files that scripts write (a backup job's last success, a certificate's expiry date).
+Where does node_exporter get its numbers? From its **collectors**, which read /proc, /sys and friends. Two collectors matter in this lab:
+- the **systemd collector** (off by default, switched on with \`--collector.systemd\`) reports every unit's state;
+- the **textfile collector** reads *.prom files that scripts write (a backup job's last success, a certificate's expiry date).
 
-Prometheus scrapes every target in **scrape_configs** each **scrape_interval** (15 s here), with a **scrape_timeout** (10 s, never longer than the interval). For every scrape it records **up** (1 = it worked) and **scrape_duration_seconds**. Errors come from Go's HTTP client: "connect: connection refused" (nothing listens), "context deadline exceeded" (no answer in time: a firewall drop or a hung host), "server returned HTTP status 404" (wrong port or path).
+Now the other side. Prometheus scrapes every target listed in **scrape_configs**, once each **scrape_interval** (15 s here), and gives up after the **scrape_timeout** (10 s, and never longer than the interval). For every scrape it records two things: **up** (1 = it worked) and **scrape_duration_seconds**.
+
+When a scrape fails, the error text comes from Go's HTTP client, and it tells you what kind of failure it was:
+- "connect: connection refused": nothing listens on that port.
+- "context deadline exceeded": no answer came in time, which means a firewall drop or a hung host.
+- "server returned HTTP status 404": wrong port or path.
 
 :::practice
-Q: A target's lastError is "context deadline exceeded" while curl localhost:9100/metrics on the target works. What is the likely cause?
+Q: A target's lastError is "context deadline exceeded" while curl localhost:9100/metrics on the target works. What's the likely cause?
 A: Something between the monitoring server and the target **drops** the packets, usually the target's **firewall**, so the scrape times out.
 Q: Which node_exporter flag adds the state of every systemd unit?
 A: \`--collector.systemd\` (in ARGS of /etc/default/prometheus-node-exporter on Debian).
 :::
 
 ### 3. PromQL
-PromQL selects series and computes with them:
-- \`up == 0\`: targets that are down (a comparison **filters**).
-- \`node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.10\`: filesystems with less than 10% free (series are matched by their labels).
-- \`rate(node_network_receive_bytes_total[5m])\`: bytes per second over the last 5 minutes (a **range vector** \`[5m]\` fed to a function).
-- \`sum by (instance) (rate(node_cpu_seconds_total{mode!="idle"}[5m]))\`: busy CPU per machine (**aggregation** with by/without).
-- \`predict_linear(node_filesystem_avail_bytes[6h], 24*3600) < 0\`: will be full within a day (a **trend**, not a threshold).
+PromQL is the query language. It selects series and then computes with them. Let's go through some examples, from the simplest to the more involved:
+- \`up == 0\`: the targets that are down. Notice that a comparison **filters**: only the series that match are returned.
+- \`node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.10\`: the filesystems with less than 10% free. How does it know which values to divide? The series are matched by their labels.
+- \`rate(node_network_receive_bytes_total[5m])\`: bytes per second over the last 5 minutes. The \`[5m]\` makes a **range vector**, and that's fed to a function.
+- \`sum by (instance) (rate(node_cpu_seconds_total{mode!="idle"}[5m]))\`: busy CPU per machine. This is **aggregation**, with by/without.
+- \`predict_linear(node_filesystem_avail_bytes[6h], 24*3600) < 0\`: the disk will be full within a day. This is a **trend**, not a threshold.
 - \`time() - restic_backup_last_success_timestamp_seconds > 26*3600\`: the last good backup is older than 26 hours.
 - \`absent(up{job="node"})\`: the job is gone entirely.
 
 :::practice
 Q: Why is "disk will be full in 4 hours" often a better alert than "disk is 90% full"?
-A: A 90% threshold fires on big, slow-growing disks that are fine for months and too late on small fast-filling ones; **predict_linear** looks at the rate of change and gives time to act.
+A: A 90% threshold fires on big, slow-growing disks that are fine for months, and too late on small fast-filling ones; **predict_linear** looks at the rate of change and gives you time to act.
 Q: What does \`sum by (instance) (…)\` do to the labels?
 A: It adds up the series and keeps **only the instance label**: one result per machine.
 :::
@@ -265,9 +282,13 @@ A: It adds up the series and keeps **only the instance label**: one result per m
   annotations:
     summary: "{{ $labels.instance }} of job {{ $labels.job }} is down"
 \`\`\`
-Every **evaluation_interval** Prometheus runs the expression. Each returned series becomes an alert, **pending** at first; if it is still returned after **for:**, the alert is **firing** and goes to Alertmanager (re-sent every minute while it lasts). When the series disappears, the alert is **resolved**. Labels (severity) steer routing; annotations are the text of the notification. Prometheus also exposes the alerts as the series **ALERTS{alertname, alertstate}**.
+That's a complete rule. Let's follow what Prometheus does with it.
 
-Good rules are about **symptoms users feel** or that will hurt soon (down, full, failed backups), have a **for:** long enough to skip blips, and lead to an action. Rules that fire often and need no action teach people to ignore pages (**alert fatigue**).
+Every **evaluation_interval**, Prometheus runs the expression. Each series it returns becomes an alert, and the alert is **pending** at first. If the series is still returned after **for:**, the alert is **firing** and goes to Alertmanager (it's re-sent every minute while it lasts). When the series disappears, the alert is **resolved**.
+
+The other two parts of the rule do different jobs. Labels (severity) steer the routing, and annotations are the text of the notification. Prometheus also exposes the alerts as a series of their own: **ALERTS{alertname, alertstate}**.
+
+What makes a rule good? Good rules are about **symptoms users feel**, or about things that will hurt soon (down, full, failed backups). They have a **for:** that's long enough to skip blips, and they lead to an action. Rules that fire often and need no action teach people to ignore pages. That's called **alert fatigue**.
 
 :::practice
 Q: A rule has for: 5m. The condition is true for 3 minutes, then false. Is anyone notified?
@@ -277,51 +298,57 @@ A: Its **labels** (here severity), which Alertmanager's routes match on.
 :::
 
 ### 5. Alertmanager
-Alertmanager receives firing alerts and decides what to send, to whom, and how often:
-- **Routing**: a tree of **routes**; each matches labels (\`severity="ticket"\`) and names a **receiver** (oncall: email to oncall@corp.lab). The first matching child wins; otherwise the parent's receiver.
-- **Grouping** (\`group_by: [alertname, instance]\`): related alerts become one notification; **group_wait** (30 s) collects them first, **group_interval** (5 m) spaces updates, **repeat_interval** (4 h) re-sends while still firing.
-- **Inhibition**: a source alert mutes target alerts (a machine that is down needs no "backup too old" ticket as well).
-- **Silences**: muted on purpose for a time (maintenance), created with \`amtool silence add\`; stored so they survive restarts.
-- **Receivers**: email (smtp_smarthost, STARTTLS by default), chat webhooks, pager services; \`send_resolved\` sends "[RESOLVED]" too.
+Prometheus decides that an alert is firing. Alertmanager receives the firing alerts and decides what to send, to whom, and how often. It has five mechanisms for that:
+- **Routing**: this is a tree of **routes**. Each route matches labels (\`severity="ticket"\`) and names a **receiver** (oncall: email to oncall@corp.lab). The first matching child wins. If none matches, the parent's receiver is used.
+- **Grouping** (\`group_by: [alertname, instance]\`): related alerts become one notification. Three timers control it: **group_wait** (30 s) collects the alerts first, **group_interval** (5 m) spaces the updates, and **repeat_interval** (4 h) re-sends while the alert is still firing.
+- **Inhibition**: a source alert mutes target alerts. For example, a machine that's down doesn't need a "backup too old" ticket as well.
+- **Silences**: alerts muted on purpose for a time (maintenance). You create them with \`amtool silence add\`, and they're stored so that they survive restarts.
+- **Receivers**: email (smtp_smarthost, STARTTLS by default), chat webhooks, pager services. With \`send_resolved\`, the "[RESOLVED]" message is sent too.
 
-Failures to notify are only visible in Alertmanager's log and its alertmanager_notifications_failed_total metric: test the path.
+What if a notification can't be sent? You only see that in Alertmanager's log and in its alertmanager_notifications_failed_total metric. Nobody gets a message about a message that failed, so test the path.
 
 :::practice
 Q: Ten servers go down at once (a switch failed). With group_by [alertname], how many mails does oncall get first?
-A: **One**: all InstanceDown alerts share the group (alertname) and are sent together after group_wait.
-Q: An alert is visible in Prometheus as firing, but \`amtool alert\` does not list it, and \`amtool alert -s\` does. Why?
-A: It is **suppressed**, by a **silence** or an **inhibition**: Alertmanager has it but does not notify.
+A: **One**: all the InstanceDown alerts share the group (alertname) and are sent together after group_wait.
+Q: An alert is visible in Prometheus as firing, but \`amtool alert\` doesn't list it, and \`amtool alert -s\` does. Why?
+A: It's **suppressed**, by a **silence** or an **inhibition**: Alertmanager has it but doesn't notify.
 :::
 
 ### 6. SNMP
-**SNMP** (Simple Network Management Protocol) is how routers, switches, printers, UPSs and many servers are monitored. A **manager** (mon01) sends requests over **UDP 161** to an **agent** (snmpd); devices can also send **traps** to the manager on **UDP 162**. Values are addressed by **OIDs** (object identifiers), numbers in a tree defined by **MIBs**:
+**SNMP** (Simple Network Management Protocol) is how routers, switches, printers, UPSs and many servers are monitored. There are two roles. A **manager** (mon01) sends requests over **UDP 161** to an **agent** (snmpd). Devices can also send **traps** to the manager, on **UDP 162**.
+
+How do you name the value you want? Values are addressed by **OIDs** (object identifiers). An OID is a row of numbers that gives a position in a tree, and the tree is defined by **MIBs**. Here are the ones you'll see most:
 - \`1.3.6.1.2.1.1.5.0\` = SNMPv2-MIB::sysName.0 (the device name), \`.1.3.6.1.2.1.1.3.0\` sysUpTime;
 - \`1.3.6.1.2.1.2.2.1\` = IF-MIB::ifTable: ifDescr (.2), ifOperStatus (.8: 1 up, 2 down), ifInOctets (.10), ifOutOctets (.16);
 - \`1.3.6.1.2.1.25\` = HOST-RESOURCES-MIB (uptime, storage).
 
-\`snmpget\` reads one OID, \`snmpwalk\` a subtree (GETNEXT after GETNEXT), \`snmpbulkwalk\` the same with fewer requests (v2c/v3).
+Three tools read them. \`snmpget\` reads one OID. \`snmpwalk\` reads a subtree (GETNEXT after GETNEXT). \`snmpbulkwalk\` does the same with fewer requests (v2c/v3).
 
-**Versions and security**: v1/v2c authenticate with a **community** string, sent in **clear text**, limited by a **source** address and a **view** (\`rocommunity corp-mon 10.0.20.55 -V all\`). **SNMPv3** has **users** (createUser, rouser) with a **security level**: noAuthNoPriv, authNoPriv (SHA/MD5 authentication), **authPriv** (authentication plus AES/DES encryption). Never leave the default community **public** open, and prefer v3.
+**Versions and security**: this is where the versions differ most. v1/v2c authenticate with a **community** string. It's sent in **clear text**, and the agent limits it by a **source** address and a **view** (\`rocommunity corp-mon 10.0.20.55 -V all\`). **SNMPv3** has **users** (createUser, rouser) with a **security level**: noAuthNoPriv, authNoPriv (SHA/MD5 authentication), or **authPriv** (authentication plus AES/DES encryption). Never leave the default community **public** open, and prefer v3.
 
-Debian's snmpd listens on **127.0.0.1** only and answers "public" with the **systemonly** view; the tools print numeric OIDs because MIB loading is off ("mibs :" in /etc/snmp/snmp.conf). A request that is not allowed is **ignored**: the manager only sees "Timeout: No Response", whether the port is closed, the community wrong, the source not allowed or a firewall dropped it.
+Debian's defaults explain a lot of first-day confusion. Its snmpd listens on **127.0.0.1** only, and it answers "public" with the **systemonly** view. The tools print numeric OIDs because MIB loading is off ("mibs :" in /etc/snmp/snmp.conf).
+
+One more behaviour to remember: a request that isn't allowed is **ignored**. The manager only sees "Timeout: No Response", and it sees the same thing whether the port is closed, the community is wrong, the source isn't allowed or a firewall dropped the packet.
 
 :::practice
 Q: snmpwalk from mon01 to a new switch says "Timeout: No Response". Name three possible causes.
-A: The agent listens on **localhost only** (agentaddress), the **community or source** is not allowed (silently ignored), or a **firewall** drops UDP 161. (Also: wrong version or host.)
+A: The agent listens on **localhost only** (agentaddress), the **community or source** isn't allowed (silently ignored), or a **firewall** drops UDP 161. (Also: wrong version or host.)
 Q: Which SNMP security level authenticates the manager and encrypts the data?
 A: **authPriv** (SNMPv3).
 :::
 
 ### 7. Baselines, thresholds and what to watch
-- **Baseline**: what is normal for this machine (load, traffic, error counts). Alert on deviation from the baseline or on user-visible symptoms, not on arbitrary numbers.
-- **The four golden signals** for services: latency, traffic, errors, saturation. For machines (USE): utilisation, saturation, errors.
+We've covered how to measure and how to alert. The last question is what's worth watching. Four ideas help you decide:
+
+- **Baseline**: what's normal for this machine (load, traffic, error counts). Alert on a deviation from the baseline or on user-visible symptoms, not on arbitrary numbers.
+- **The four golden signals** for services: latency, traffic, errors, saturation. For machines there's a similar list called USE: utilisation, saturation, errors.
 - **Watch the watcher**: monitor Prometheus and Alertmanager themselves, and send a heartbeat alert that must always fire to an external service.
-- **Capacity**: trends of disk, bandwidth and memory, so upgrades are planned, not emergencies.
+- **Capacity**: follow the trends of disk, bandwidth and memory, so that upgrades are planned and don't turn into emergencies.
 
 :::practice
-Q: Why monitor the monitoring system with something outside it?
+Q: Why do you monitor the monitoring system with something outside it?
 A: If Prometheus stops, **no alert can fire**, including "Prometheus is down": only an outside check (or a missing heartbeat) can notice.
-Q: What is a baseline?
+Q: What's a baseline?
 A: The **normal** behaviour of a system (typical load, traffic, error rate), against which unusual values are recognised.
 :::
 
@@ -374,14 +401,15 @@ A: The **normal** behaviour of a system (typical load, traffic, error rate), aga
   ],
 
   configIntro: `
-Monitoring is configured in four places:
-- **What is measured**: exporter flags (/etc/default/prometheus-node-exporter), textfile *.prom files, snmpd.conf on agents.
+Monitoring is configured in four places. Each one answers a different question, so when you want to change something, start by asking which question it is:
+- **What is measured**: exporter flags (/etc/default/prometheus-node-exporter), textfile *.prom files, and snmpd.conf on agents.
 - **What is collected**: /etc/prometheus/prometheus.yml (scrape_configs, intervals, external_labels).
-- **What is a problem**: rule files (rules/*.yml), referenced by rule_files.
+- **What is a problem**: the rule files (rules/*.yml), which rule_files refers to.
 - **Who is told, how**: /etc/prometheus/alertmanager.yml (route, receivers, inhibit_rules) and the silences.
 
 ### Check before you reload
-- \`promtool check config /etc/prometheus/prometheus.yml\` (includes every rule file);
+A configuration with a mistake in it isn't loaded, so check the file first. There's a tool for each kind of file:
+- \`promtool check config /etc/prometheus/prometheus.yml\` (this includes every rule file);
 - \`promtool check rules FILE\`;
 - \`amtool check-config /etc/prometheus/alertmanager.yml\`;
 - then \`systemctl reload …\` and read the journal.
@@ -389,7 +417,7 @@ Monitoring is configured in four places:
 :::practice
 Q: Which command validates prometheus.yml and every rule file it references?
 A: \`promtool check config /etc/prometheus/prometheus.yml\`.
-Q: You changed alertmanager.yml. How do you apply it without restarting?
+Q: You changed alertmanager.yml. How do you apply the change without restarting?
 A: \`amtool check-config\`, then \`systemctl reload prometheus-alertmanager\` (or POST /-/reload).
 :::
 
@@ -425,56 +453,63 @@ A: \`amtool check-config\`, then \`systemctl reload prometheus-alertmanager\` (o
 
   operateIntro: `
 ### Every day
+A monitoring system needs a daily look of its own. These are the four things to check:
 - **Targets**: \`${PQ('up == 0')}\` should return nothing.
-- **Alerts**: what is firing (\`amtool alert\`), what is silenced (\`amtool silence query\`): silences end with their maintenance.
-- **Notifications**: Alertmanager's journal has no "Notify for alerts failed".
-- **Trends**: disks, backup age, certificate expiry before they become alerts.
+- **Alerts**: look at what's firing (\`amtool alert\`) and at what's silenced (\`amtool silence query\`). Silences should end when their maintenance ends.
+- **Notifications**: Alertmanager's journal should have no "Notify for alerts failed".
+- **Trends**: disks, backup age and certificate expiry, so that you see them before they become alerts.
 
 :::practice
-Q: Which query lists every target that Prometheus cannot scrape?
+Q: Which query lists every target that Prometheus can't scrape?
 A: \`up == 0\`.
-Q: Why review the active silences every day?
-A: A silence that is too broad or too long hides **real outages** without any error message.
+Q: Why do you review the active silences every day?
+A: A silence that's too broad or too long hides **real outages** without any error message.
 :::
 
 ### Bringing a new server under monitoring
-1. Install and configure the exporter (collectors you need, e.g. systemd).
+The steps follow the path the data takes, from the new server to the alert:
+
+1. Install and configure the exporter (with the collectors you need, e.g. systemd).
 2. Open its port to the monitoring server only.
-3. Add the target to the right job; \`promtool check config\`, reload, check up.
-4. Rules for what matters on this server (its service, its data); check, reload.
-5. Test: break it on purpose, see the page arrive, repair it.
-6. Network devices: SNMPv3 user, view, firewall for the manager.
+3. Add the target to the right job, then \`promtool check config\`, reload, and check up.
+4. Write rules for what matters on this server (its service, its data), then check and reload.
+5. Test it: break it on purpose, see the page arrive, then repair it.
+6. For network devices: an SNMPv3 user, a view, and a firewall rule for the manager.
 
 :::practice
-Q: After adding a target, Prometheus shows it with health "down" and lastError "connect: connection refused". What do you check on the target?
+Q: After you add a target, Prometheus shows it with health "down" and lastError "connect: connection refused". What do you check on the target?
 A: Whether the **exporter is running** and listening on the port (systemctl status, ss -tlnp): "refused" means nothing listens.
-Q: Why test a new alert by breaking something on purpose?
+Q: Why do you test a new alert by breaking something on purpose?
 A: Every link (rule, route, receiver, mail) can be wrong without any error; only a real alert proves the **whole path**.
 :::
 
 ### Alert hygiene
-Every alert should need a human action. If it does not, change the rule (a longer for:, a better expression, a ticket instead of a page) or delete it. Pages wake people; tickets wait for working hours. Write annotations that say **what is wrong and where**, and link the runbook.
+Here's the test for every alert: does it need a human action? If it doesn't, change the rule (a longer for:, a better expression, a ticket instead of a page) or delete it.
+
+Keep the two severities apart as well. Pages wake people, and tickets wait for working hours. And when you write annotations, make them say **what is wrong and where**, and link the runbook.
 
 :::practice
 Q: An alert fires several times a day and resolves on its own within a minute. What should you do?
 A: Fix the rule: a longer **for:**, a better expression or a lower severity. An alert nobody acts on trains people to ignore pages (**alert fatigue**).
-Q: What is the difference between a page and a ticket?
+Q: What's the difference between a page and a ticket?
 A: A **page** needs someone now (it wakes the on-call person); a **ticket** can wait for working hours.
 :::
 
 `,
   troubleshootingIntro: `
 ### Follow the chain from the target to the inbox
-1. **Is Prometheus running, with the configuration you think?** \`systemctl status prometheus\`, \`journalctl -u prometheus\`: "Error loading config" (stopped) or "Error reloading config" (old configuration).
-2. **Is the target scraped?** \`up\` and the target's lastError: refused (exporter), deadline exceeded (firewall, host), 404 (port/path).
-3. **Does the rule return what you expect?** Run its expression with promtool query; look at its state in api/v1/rules.
-4. **Did Alertmanager get it, and is it suppressed?** \`amtool alert query -s\`, \`amtool silence query\`, inhibit_rules.
-5. **Was it delivered?** Alertmanager's journal ("Notify for alerts failed") and the mail server's log.
-6. **SNMP**: a timeout means the agent ignored or never got the request: listen address, community/user, source, firewall.
+An alert has to pass through several links before it reaches a person, and any one of them can break. So we walk the chain in order and ask one question at each link:
+
+1. **Is Prometheus running, with the configuration you think?** Run \`systemctl status prometheus\` and \`journalctl -u prometheus\`. "Error loading config" means it stopped. "Error reloading config" means it's still running with the old configuration.
+2. **Is the target scraped?** Look at \`up\` and at the target's lastError: refused (the exporter), deadline exceeded (a firewall or the host), 404 (the port or path).
+3. **Does the rule return what you expect?** Run its expression with promtool query, and look at its state in api/v1/rules.
+4. **Did Alertmanager get it, and is it suppressed?** Check \`amtool alert query -s\`, \`amtool silence query\` and the inhibit_rules.
+5. **Was it delivered?** Read Alertmanager's journal ("Notify for alerts failed") and the mail server's log.
+6. **SNMP**: a timeout means the agent ignored the request or never got it. Check the listen address, the community/user, the source and the firewall.
 
 :::practice
 Q: An alert is firing in Prometheus but the on-call person got nothing, and Alertmanager's log is clean. What do you check?
-A: **Silences and inhibition** (amtool alert query -s, amtool silence query) and the **route** (amtool config routes test): suppression and routing are not logged as errors.
+A: **Silences and inhibition** (amtool alert query -s, amtool silence query) and the **route** (amtool config routes test): suppression and routing aren't logged as errors.
 Q: snmpget on the agent itself works, but from the manager it times out. Where do you look first?
 A: The agent's **listen address** (ss -ulnp, agentaddress) and its **firewall**; then the community/source in snmpd.conf.
 :::
@@ -514,57 +549,57 @@ A: The agent's **listen address** (ss -ulnp, agentaddress) and its **firewall**;
 // --- Primer -------------------------------------------------------------------------
 
 export const MONITORING_PRIMER: Primer = {
-  oneLiner: '**Monitoring** measures every machine and service all the time, keeps the numbers, and **alerts** a person when a rule says something needs attention, ideally before users notice.',
+  oneLiner: '**Monitoring** measures every machine and service all the time and keeps the numbers. When a rule says something needs attention, it **alerts** a person, ideally before users notice.',
   analogy: `
-A hospital ward. Every patient wears sensors (**exporters**) that show pulse, temperature and oxygen. A nurse walks the ward every few minutes and writes every value on the chart (**Prometheus scraping and storing**). Rules on the wall say when to call a doctor: "oxygen under 90% for more than two minutes" (**an alert rule with for:**).
+Picture a hospital ward. Every patient wears sensors (**exporters**) that show pulse, temperature and oxygen. A nurse walks the ward every few minutes and writes every value on the chart (**Prometheus scraping and storing**). Rules on the wall say when to call a doctor, for example "oxygen under 90% for more than two minutes" (**an alert rule with for:**).
 
-The call does not go straight to every doctor: a dispatcher (**Alertmanager**) bundles calls from the same ward, sends them to the doctor on duty (**routing**), does not call about a patient in surgery (**silence**), and does not call about a patient's heart rate when the patient is already being resuscitated (**inhibition**). Some older machines in the building only answer when asked, in their own language (**SNMP**). And someone regularly checks that the nurse is still doing the rounds (**watching the watcher**).`,
+The call doesn't go straight to every doctor. It goes to a dispatcher (**Alertmanager**), who bundles calls from the same ward and sends them to the doctor on duty (**routing**). The dispatcher doesn't call about a patient who's in surgery (**silence**), and doesn't call about a patient's heart rate when that patient is already being resuscitated (**inhibition**). Some older machines in the building only answer when asked, and in their own language (**SNMP**). And someone regularly checks that the nurse is still doing the rounds (**watching the watcher**).`,
   ideas: [
     {
       title: 'Metrics and labels',
-      explain: 'Numbers over time, each with labels that say what they belong to.',
-      example: '`node_filesystem_avail_bytes{instance="bak01.corp.lab:9100", mountpoint="/srv/backup"}`: free space on bak01\'s backup disk, every 15 seconds.',
+      explain: 'A metric is a number followed over time. Each one carries labels that say what it belongs to.',
+      example: 'Take `node_filesystem_avail_bytes{instance="bak01.corp.lab:9100", mountpoint="/srv/backup"}`. That\'s the free space on bak01\'s backup disk, measured every 15 seconds.',
     },
     {
       title: 'Exporters and scrapes',
-      explain: 'Each machine serves its metrics over HTTP; Prometheus fetches them and records whether it worked (up).',
-      example: 'On mon01: `curl -s http://srv01.corp.lab:9100/metrics | head`; `promtool query instant http://localhost:9090 \'up == 0\'` lists unreachable targets.',
+      explain: 'Each machine serves its metrics over HTTP. Prometheus fetches them, and it records whether the fetch worked (up).',
+      example: 'On mon01, `curl -s http://srv01.corp.lab:9100/metrics | head` shows you what an exporter serves, and `promtool query instant http://localhost:9090 \'up == 0\'` lists the unreachable targets.',
     },
     {
       title: 'Alert rules',
-      explain: 'A PromQL condition that must hold for a while (for:) before it fires, with labels that decide who is told.',
-      example: 'InstanceDown: `up == 0` for 2 minutes, severity page → oncall@corp.lab.',
+      explain: 'An alert rule is a PromQL condition that must hold for a while (for:) before it fires. Its labels decide who is told.',
+      example: 'The rule InstanceDown: `up == 0` for 2 minutes, severity page → oncall@corp.lab.',
     },
     {
       title: 'Alertmanager',
-      explain: 'Groups alerts, routes them to receivers, honours silences, and sends the notifications.',
-      example: '`amtool alert` lists active alerts; `amtool silence add instance=srv01.corp.lab:9100 --duration=1h --comment="kernel update"` silences one server for an hour.',
+      explain: 'It groups alerts, routes them to receivers, honours silences, and sends the notifications.',
+      example: '`amtool alert` lists the active alerts, and `amtool silence add instance=srv01.corp.lab:9100 --duration=1h --comment="kernel update"` silences one server for an hour.',
     },
     {
       title: 'SNMP',
-      explain: 'The protocol network devices are polled with: OIDs over UDP 161, communities (v2c) or users (v3).',
-      example: '`snmpget -v2c -c corp-mon rtr01.corp.lab .1.3.6.1.2.1.1.5.0` returns `STRING: "rtr01"`.',
+      explain: 'This is the protocol that network devices are polled with. It uses OIDs over UDP 161, with communities (v2c) or users (v3).',
+      example: 'For example, `snmpget -v2c -c corp-mon rtr01.corp.lab .1.3.6.1.2.1.1.5.0` returns `STRING: "rtr01"`.',
     },
   ],
   walkthrough: {
-    title: 'srv01\'s exporter stops',
+    title: 'What happens when srv01\'s exporter stops',
     steps: [
-      { label: 'Scrape fails', detail: 'Prometheus on mon01 asks srv01:9100 for /metrics: "connection refused". up{instance="srv01.corp.lab:9100"} becomes 0.' },
-      { label: 'Rule pending', detail: 'InstanceDown (up == 0) matches; the alert is pending while for: 2m runs.' },
-      { label: 'Rule fires', detail: 'Still down after 2 minutes: the alert fires and is sent to Alertmanager.' },
-      { label: 'Routed and grouped', detail: 'Alertmanager matches severity=page → receiver oncall, waits group_wait (30 s) for related alerts.' },
-      { label: 'Notified', detail: 'One mail "[FIRING:1] InstanceDown srv01.corp.lab:9100" goes through mail01 to oncall@corp.lab; when the exporter is back, "[RESOLVED]" follows.' },
+      { label: 'The scrape fails', detail: 'Prometheus on mon01 asks srv01:9100 for /metrics and gets "connection refused". So up{instance="srv01.corp.lab:9100"} becomes 0.' },
+      { label: 'The rule is pending', detail: 'InstanceDown (up == 0) now matches. The alert stays pending while for: 2m runs.' },
+      { label: 'The rule fires', detail: 'srv01 is still down after 2 minutes, so the alert fires and is sent to Alertmanager.' },
+      { label: 'Routed and grouped', detail: 'Alertmanager matches severity=page → receiver oncall, then waits group_wait (30 s) for related alerts.' },
+      { label: 'Notified', detail: 'One mail, "[FIRING:1] InstanceDown srv01.corp.lab:9100", goes through mail01 to oncall@corp.lab. When the exporter is back, "[RESOLVED]" follows.' },
     ],
   },
   misconceptions: [
-    { myth: 'If no alert fires, everything is fine.', truth: 'A stopped Prometheus, a broken route, a forgotten silence or a failing mail server all mean silence: monitor the monitoring and test the path.' },
-    { myth: 'More alerts mean better monitoring.', truth: 'Alerts nobody acts on train people to ignore pages. Alert on symptoms that need action.' },
-    { myth: 'An SNMP timeout means the device is down.', truth: 'It also means a wrong community, a source not allowed, an agent on localhost only or a firewall: SNMP never says "access denied" in v2c.' },
-    { myth: 'An alert about a server always means the server is broken.', truth: 'It can be the monitoring path (a firewall change) or, as with BackupTooOld, a real problem nobody saw. Read the alert\'s expression.' },
+    { myth: 'If no alert fires, everything is fine.', truth: 'A stopped Prometheus, a broken route, a forgotten silence or a failing mail server all give you silence too. So monitor the monitoring and test the path.' },
+    { myth: 'More alerts mean better monitoring.', truth: 'Alerts that nobody acts on train people to ignore pages. Alert on symptoms that need action.' },
+    { myth: 'An SNMP timeout means the device is down.', truth: 'It can also mean a wrong community, a source that isn\'t allowed, an agent on localhost only or a firewall. SNMP never says "access denied" in v2c.' },
+    { myth: 'An alert about a server always means the server is broken.', truth: 'It can be the monitoring path (a firewall change) or, as with BackupTooOld, a real problem that nobody saw. Read the alert\'s expression.' },
   ],
   checks: [
-    { q: 'Which metric tells whether Prometheus could scrape a target?', a: 'up (1 = yes, 0 = no).' },
-    { q: 'What does for: 5m in an alert rule mean?', a: 'The condition must hold for 5 minutes before the alert fires (pending until then).' },
+    { q: 'Which metric tells you whether Prometheus could scrape a target?', a: 'up (1 = yes, 0 = no).' },
+    { q: 'What does for: 5m in an alert rule mean?', a: 'The condition must hold for 5 minutes before the alert fires (it\'s pending until then).' },
     { q: 'Which tool lists and creates silences?', a: 'amtool (amtool silence add / query / expire).' },
     { q: 'Which UDP ports does SNMP use?', a: '161 for requests to the agent, 162 for traps to the manager.' },
   ],

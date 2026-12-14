@@ -5,28 +5,35 @@ export const TLS_LESSON: Lesson = {
   moduleId: 'A',
   title: 'TLS and certificates',
   level: 'intermediate',
-  summary: 'What TLS protects, the TLS 1.3 handshake, X.509 certificates and chains, trust stores, how clients verify names and dates, deploying a certificate in nginx, and diagnosing the classic failures: expired, wrong name, missing intermediate, untrusted root, key mismatch.',
+  summary: 'What TLS protects and how the TLS 1.3 handshake works. Then X.509 certificates and chains, trust stores, and how clients verify names and dates. You will deploy a certificate in nginx and diagnose the classic failures: expired, wrong name, missing intermediate, untrusted root, key mismatch.',
   concepts: ['tls.pki', 'tcp.handshake'],
   mode: 'simulated',
 
   what: `
-**TLS (Transport Layer Security)** adds encryption and identity checks on top of a [TCP connection](#/lesson/transport/what). It is the "S" in HTTPS and also protects mail (SMTP and IMAP with STARTTLS), LDAPS, database connections, VPNs and APIs. It provides **confidentiality** (nobody on the path can read the data), **integrity** (nobody can change it unnoticed) and **server authentication** through **certificates**, the source of almost every operational problem.
+**TLS (Transport Layer Security)** adds encryption and identity checks on top of a [TCP connection](#/lesson/transport/what). It's the "S" in HTTPS, and it also protects mail (SMTP and IMAP with STARTTLS), LDAPS, database connections, VPNs and APIs.
+
+It gives you three things:
+- **confidentiality**: nobody on the path can read the data;
+- **integrity**: nobody can change the data without it being noticed;
+- **server authentication**: you know which server you're talking to. This is done with **certificates**, and they're the source of almost every operational problem you'll have with TLS.
 
 ### Certificates, step by step
-- An X.509 certificate ties a **public key** to **names** (*subjectAltName*) for a limited **period** (*notBefore* to *notAfter*). A **certificate authority (CA)** signs it.
-- Clients keep a **trust store** of root CA certificates, shipped with the operating system and browser.
-- Roots usually sign through **intermediate CAs**; the server sends its certificate plus the intermediates: the **chain**.
+- An X.509 certificate ties a **public key** to **names** (*subjectAltName*) for a limited **period** (*notBefore* to *notAfter*). A **certificate authority (CA)** signs it, and that signature is what makes it worth something.
+- Clients keep a **trust store**: a set of root CA certificates that ships with the operating system and the browser.
+- Roots usually don't sign server certificates directly. They sign through **intermediate CAs**. So the server sends its own certificate plus the intermediates, and together these are called the **chain**.
 
-A certificate is accepted only when the chain reaches a root in the client's trust store, every certificate in it is within its validity period, and the requested name is in the server's certificate.
+Put those together and you get the rule. A certificate is accepted only when the chain reaches a root in the client's trust store, every certificate in the chain is within its validity period, and the name the client asked for is in the server's certificate.
 
 :::practice
-Q: A certificate is signed correctly, unexpired, and lists the right name, but the client still rejects it with "unable to get local issuer certificate". Which of the conditions is not met?
-A: The client cannot build a chain to a **root in its own trust store**: the root is missing on the client, or an intermediate was not sent.
+Q: A certificate is signed correctly, has not expired and lists the right name, but the client still rejects it with "unable to get local issuer certificate". Which of the conditions is not met?
+A: The client cannot build a chain to a **root in its own trust store**. Either the root is missing on the client, or an intermediate was not sent.
 Q: Why is a certificate compared to a passport?
 A: It ties an identity (the names) to a key, it is issued by an authority you must already trust (the CA), and it is only valid for a limited period.
 :::
 
 ### The four questions a client asks
+Every time a client connects, it asks four questions about the certificate. Each one has its own error message when the answer is no, so the message tells you which question failed:
+
 | Question | Fails as (curl / OpenSSL) |
 |---|---|
 | Can I build a chain to a root I trust? | (60) unable to get local issuer certificate (error 20), self-signed certificate (18/19) |
@@ -36,38 +43,42 @@ A: It ties an identity (the names) to a key, it is issued by an authority you mu
 
 :::practice
 Q: curl reports "certificate has expired". Which of the four questions failed?
-A: The **validity period** check: the certificate is outside its notBefore/notAfter dates (or the client's clock is wrong).
+A: The **validity period** check. The certificate is outside its notBefore/notAfter dates (or the client's clock is wrong).
 Q: curl reports "no alternative certificate subject name matches target host name". Which question failed, and what is the fix?
-A: The **name** check: the name you used is not in the certificate's subjectAltName. Get a certificate that lists it, or use a name that is listed.
+A: The **name** check. The name you used is not in the certificate's subjectAltName. Get a certificate that lists it, or use a name that is listed.
 :::
 
 ### In the lab
+Here's the setup you'll be working with:
 - srv01 serves **https://www.corp.lab/** with nginx (www is a CNAME for srv01).
-- Internal PKI: **Corp Lab Root CA** → **Corp Lab Issuing CA 1** → **www.corp.lab** (subjectAltName www.corp.lab and srv01.corp.lab). Every corp.lab machine trusts the root through Debian's ca-certificates.
-- ext01 (203.0.113.80): an Internet site with a certificate from a (fictitious) public CA in the default trust store.
+- The lab has an internal PKI: **Corp Lab Root CA** → **Corp Lab Issuing CA 1** → **www.corp.lab** (with subjectAltName www.corp.lab and srv01.corp.lab). Every corp.lab machine trusts the root through Debian's ca-certificates.
+- ext01 (203.0.113.80) is an Internet site. Its certificate comes from a (fictitious) public CA that is in the default trust store.
 
 > Simulated: PEM certificates, keys and CSRs, chain verification with OpenSSL's error codes, Debian's trust store (update-ca-certificates), nginx \`listen ... ssl\` (files loaded at start/reload; key mismatch and missing files fail \`nginx -t\`), SNI, \`curl\` HTTPS (\`-k\`, \`--cacert\`, \`--resolve\`, verbose) and \`openssl x509 / verify / s_client / req / genrsa / rsa\`. Not simulated: real cryptography (PEM bodies are readable data, not DER), TLS below 1.3, OCSP/CRL revocation, client certificates, ECDSA keys, HTTP/2.
 `,
 
   internals: `
 ### The TLS 1.3 handshake (RFC 8446)
-After the TCP handshake:
-1. **ClientHello** (client → server): supported versions and cipher suites, a key share (X25519), and **SNI**: the host name the client wants. SNI is how one IP address serves many certificates.
-2. **ServerHello** + key share: both sides now derive the same secret (Diffie-Hellman); everything after this is encrypted.
-3. **Certificate**: the server sends its certificate **and the intermediates**. Not the root: the client must already have it.
-4. **CertificateVerify**: a signature over the handshake with the server's **private key**, proving it owns the key in the certificate.
-5. **Finished** messages from both sides; then application data (the HTTP request).
+TLS starts once the TCP handshake is done. Here's what the two sides exchange after that:
+1. **ClientHello** (client → server): the versions and cipher suites the client supports, a key share (X25519), and **SNI**, which is the host name the client wants. SNI is how one IP address can serve many certificates: the server reads the name and picks the matching one.
+2. **ServerHello** + key share: both sides can now derive the same secret (Diffie-Hellman). Everything after this point is encrypted.
+3. **Certificate**: the server sends its certificate **and the intermediates**. It doesn't send the root, because the client must already have it.
+4. **CertificateVerify**: a signature over the handshake, made with the server's **private key**. This proves the server owns the key in the certificate.
+5. **Finished** messages from both sides, and then the application data (the HTTP request).
 
-The client verifies the certificate between steps 3 and 5. If verification fails it sends an **alert** (unknown CA, certificate expired, bad certificate) and closes. Note what this means for troubleshooting: a TCP connection that opens and closes after ~3 packets of TLS is a certificate or protocol problem, never a firewall.
+The client verifies the certificate between steps 3 and 5. If verification fails, it sends an **alert** (unknown CA, certificate expired, bad certificate) and closes the connection.
+
+Think about what that means when you're troubleshooting. If a TCP connection opens and then closes after ~3 packets of TLS, you're looking at a certificate or protocol problem, never a firewall.
 
 :::practice
-Q: A capture shows the TCP handshake, a ClientHello, the server's reply, an alert from the client, then the connection closes. Is a firewall to blame?
-A: **No.** The TCP connection worked and TLS started; the client then rejected something (typically the certificate) and sent an alert. Look at the certificate and the client's error message.
-Q: Which handshake message proves the server owns the private key that belongs to its certificate?
-A: **CertificateVerify**: a signature over the handshake made with the server's private key.
+Q: A capture shows the TCP handshake, a ClientHello, the server's reply, an alert from the client, and then the connection closes. Is a firewall to blame?
+A: **No.** The TCP connection worked and TLS started. The client then rejected something (typically the certificate) and sent an alert. Look at the certificate and the client's error message.
+Q: Which handshake message proves that the server owns the private key that belongs to its certificate?
+A: **CertificateVerify**. It is a signature over the handshake, made with the server's private key.
 :::
 
 ### Anatomy of a certificate
+Here are the fields of the lab's www.corp.lab certificate that matter in practice:
 \`\`\`
 Subject: CN = www.corp.lab
 Issuer: C = US, O = Corp Lab, CN = Corp Lab Issuing CA 1
@@ -78,80 +89,85 @@ X509v3 Key Usage / Extended Key Usage: Digital Signature, TLS Web Server Authent
 X509v3 Subject Alternative Name: DNS:www.corp.lab, DNS:srv01.corp.lab
 Signature Algorithm: sha256WithRSAEncryption (made with the ISSUER's private key)
 \`\`\`
-- **subjectAltName (SAN)** is what clients match against. The CN is ignored when a SAN is present (all modern clients). Wildcards match exactly one label: *.corp.lab matches www.corp.lab, not corp.lab or a.b.corp.lab. IP addresses must be listed as IP: entries.
-- **Basic Constraints CA:TRUE** marks a CA certificate. A leaf certificate cannot sign others (error 24 "invalid CA certificate").
-- Publicly trusted certificates are short-lived: since March 2026 at most 200 days, falling to 100 days in March 2027 and 47 days in March 2029 (CA/Browser Forum ballot SC-081). Renewal must be automated. Internal CAs set their own limits (the lab certificate is valid for 397 days).
+Three things to take from it:
+- **subjectAltName (SAN)** is what clients match the name against. When a SAN is present, the CN is ignored (this is true of all modern clients). Wildcards match exactly one label: *.corp.lab matches www.corp.lab, but not corp.lab or a.b.corp.lab. IP addresses must be listed as IP: entries.
+- **Basic Constraints CA:TRUE** marks a CA certificate. A leaf certificate has CA:FALSE, so it cannot sign others (error 24 "invalid CA certificate").
+- Publicly trusted certificates are short-lived: since March 2026 at most 200 days, falling to 100 days in March 2027 and 47 days in March 2029 (CA/Browser Forum ballot SC-081). With lifetimes that short, renewal must be automated. Internal CAs set their own limits (the lab certificate is valid for 397 days).
 
 :::practice
-Q: A certificate has SAN \`DNS:*.shop.example\`. Which of these names does it cover: shop.example, www.shop.example, img.cdn.shop.example?
-A: Only **www.shop.example**. A wildcard matches exactly one label: not the bare shop.example, and not two labels (img.cdn).
+Q: A certificate has the SAN \`DNS:*.shop.example\`. Which of these names does it cover: shop.example, www.shop.example, img.cdn.shop.example?
+A: Only **www.shop.example**. A wildcard matches exactly one label, so it does not match the bare shop.example and it does not match two labels (img.cdn).
 Q: Users connect to \`https://10.0.20.10/\`. The certificate lists only DNS names. Will the name check pass?
-A: **No.** IP addresses must be listed as **IP:** entries in the subjectAltName; a DNS entry does not match an address.
+A: **No.** IP addresses must be listed as **IP:** entries in the subjectAltName. A DNS entry does not match an address.
 :::
 
 ### Chains and trust stores
+This is the lab's chain, from the root down to the server certificate:
 \`\`\`
 Corp Lab Root CA            self-signed, in the client's trust store
    └─ Corp Lab Issuing CA 1  intermediate: sent by the SERVER
         └─ www.corp.lab      leaf: sent by the server
 \`\`\`
-The client builds the chain from the certificates the server sent (untrusted) up to an anchor in its trust store. Debian keeps the store in **/etc/ssl/certs/ca-certificates.crt** (a bundle used by OpenSSL, curl, wget, Python requests, apt). It is generated by **update-ca-certificates** from \`/usr/share/ca-certificates/\` (selected in \`/etc/ca-certificates.conf\`) plus every **\`.crt\`** file under **/usr/local/share/ca-certificates/**. RHEL uses \`/etc/pki/ca-trust/source/anchors/\` and \`update-ca-trust\`; Windows the certificate store (certlm.msc); Firefox and Java keep their own stores.
+The client builds the chain itself. It starts from the certificates the server sent (which are untrusted) and works up to an anchor in its trust store.
 
-**Why roots are not sent and intermediates must be:** a root sent by the server would prove nothing (anyone can make one). Intermediates connect the server certificate to the root; a server that sends only its own certificate produces "unable to get local issuer certificate" at depth 0 on clean clients, while browsers that cached the intermediate keep working. That combination is the classic "works in my browser, fails in curl".
+So where is that trust store? Debian keeps it in **/etc/ssl/certs/ca-certificates.crt**, a bundle used by OpenSSL, curl, wget, Python requests and apt. The bundle is generated by **update-ca-certificates** from \`/usr/share/ca-certificates/\` (selected in \`/etc/ca-certificates.conf\`) plus every **\`.crt\`** file under **/usr/local/share/ca-certificates/**. Other systems do it their own way: RHEL uses \`/etc/pki/ca-trust/source/anchors/\` and \`update-ca-trust\`, Windows uses the certificate store (certlm.msc), and Firefox and Java keep their own stores.
 
-**Reading \`openssl s_client\` output.** Two parts tell you where a chain breaks:
-- Under **Certificate chain**, each certificate the server sent is listed with its subject (\`s:\`) and its issuer (\`i:\`). Number 0 is the server's own certificate; each next one should be the issuer of the one before it. Count them: a single entry means the server sent no intermediate.
+**Why roots are not sent and intermediates must be:** a root sent by the server would prove nothing, because anyone can make one. Intermediates are different: they connect the server certificate to the root. A server that sends only its own certificate produces "unable to get local issuer certificate" at depth 0 on clean clients, while browsers that have cached the intermediate keep working. That combination is the classic "works in my browser, fails in curl".
+
+**Reading \`openssl s_client\` output.** Two parts of the output tell you where a chain breaks:
+- Under **Certificate chain**, each certificate the server sent is listed with its subject (\`s:\`) and its issuer (\`i:\`). Number 0 is the server's own certificate, and each next one should be the issuer of the one before it. Count them: a single entry means the server sent no intermediate.
 - The **depth=N** lines show the verification, from the top of the chain down. A \`verify error\` at a depth tells you which certificate's issuer could not be found.
 
-Then decide by looking at the **last \`i:\` line**, the issuer of the last certificate the server sent:
-- It names a **root CA** (the top of the PKI, such as Corp Lab Root CA, which signs itself): the server sent everything it should. If verification still fails with "unable to get local issuer certificate" (error 20), **this client does not trust that root**: install the root on the client.
-- It names an **intermediate CA** (a CA that was itself issued by another CA): the server stopped too early and the client cannot climb to a root. The **intermediate is missing**: fix the server so it sends the full chain. A clean client will usually report this as error 20 at depth 0 when only the leaf was sent.
+Then decide by looking at the **last \`i:\` line**, which is the issuer of the last certificate the server sent. There are two cases:
+- It names a **root CA** (the top of the PKI, such as Corp Lab Root CA, which signs itself). Then the server sent everything it should. If verification still fails with "unable to get local issuer certificate" (error 20), **this client does not trust that root**, and the fix is to install the root on the client.
+- It names an **intermediate CA** (a CA that was itself issued by another CA). Then the server stopped too early, and the client cannot climb to a root. The **intermediate is missing**, and the fix is on the server: make it send the full chain. A clean client will usually report this as error 20 at depth 0 when only the leaf was sent.
 
-Telling the two apart needs one fact about your PKI: which CAs are roots. Your PKI documentation (or \`openssl x509 -noout -subject -issuer\` on the CA certificate: a root has the same subject and issuer) tells you.
+To tell the two cases apart you need one fact about your PKI: which CAs are roots. Your PKI documentation tells you. So does \`openssl x509 -noout -subject -issuer\` on the CA certificate, because a root has the same subject and issuer.
 
-Example: a server sends \`0 s:CN = shop.example\` / \`i:CN = Example Issuing CA\` and \`1 s:CN = Example Issuing CA\` / \`i:CN = Example Root\`, and the error is at depth=1: the server did its job; the client lacks Example Root.
+Here's an example. A server sends \`0 s:CN = shop.example\` / \`i:CN = Example Issuing CA\` and \`1 s:CN = Example Issuing CA\` / \`i:CN = Example Root\`, and the error is at depth=1. The last issuer is a root, so the server did its job, and the client lacks Example Root.
 
 :::practice
 Q: \`s_client\` shows one certificate: \`0 s:CN = intranet.example\` / \`i:CN = Example Issuing CA 2\`, and error 20 at depth 0. Example Issuing CA 2 is an intermediate. Who must fix what?
-A: The **server** sent only its leaf and its issuer is an intermediate, so the intermediate is missing. Configure the server to send the full chain (leaf + Example Issuing CA 2).
+A: The **server** sent only its leaf, and the leaf's issuer is an intermediate, so the intermediate is missing. Configure the server to send the full chain (leaf + Example Issuing CA 2).
 Q: You copy \`company-root.crt\` into /usr/local/share/ca-certificates/. Which command adds it to the Debian trust store, and which file is updated?
-A: \`update-ca-certificates\`; it regenerates **/etc/ssl/certs/ca-certificates.crt**.
+A: \`update-ca-certificates\`. It regenerates **/etc/ssl/certs/ca-certificates.crt**.
 :::
 
 ### Keys, CSRs and issuance
-1. Generate a key pair on the server: the **private key never leaves it** (mode 0600/0640, /etc/ssl/private/).
-2. Create a **CSR** (certificate signing request): public key + requested subject and SANs, signed with the private key.
-3. The CA checks you control the names (ACME http-01/dns-01 for public CAs, a ticket for internal ones) and returns the certificate (+ chain).
-4. Install certificate **and** chain, and the matching key. The certificate's public key and the private key must belong together: compare moduli (\`openssl x509 -noout -modulus | openssl md5\` vs \`openssl rsa -noout -modulus | openssl md5\`).
+How does a server get a certificate in the first place? It takes four steps:
+1. Generate a key pair on the server. The **private key never leaves it** (mode 0600/0640, /etc/ssl/private/).
+2. Create a **CSR** (certificate signing request). It holds the public key plus the requested subject and SANs, and it's signed with the private key.
+3. The CA checks that you control the names (ACME http-01/dns-01 for public CAs, a ticket for internal ones) and returns the certificate (+ chain).
+4. Install the certificate **and** the chain, and the matching key. The certificate's public key and the private key must belong together. You can check that by comparing the moduli (\`openssl x509 -noout -modulus | openssl md5\` vs \`openssl rsa -noout -modulus | openssl md5\`).
 
 :::practice
 Q: Where is the private key created, and who else ever sees it during issuance?
-A: On the **server** itself, and **nobody** else sees it: the CSR contains only the public key and the requested names.
+A: On the **server** itself, and **nobody** else sees it. The CSR contains only the public key and the requested names.
 Q: After a renewal, how do you prove that the new certificate and the key file belong together?
 A: Compare the moduli: \`openssl x509 -noout -modulus -in CERT | openssl md5\` and \`openssl rsa -noout -modulus -in KEY | openssl md5\` must print the same hash.
 :::
 
 ### What servers do with the files
-nginx reads ssl_certificate (leaf followed by intermediates) and ssl_certificate_key **at start and reload only** and keeps them in memory. Consequences:
-- Replacing the files changes nothing until \`systemctl reload nginx\`.
-- If the new files are broken (missing, key mismatch), \`nginx -t\` fails, the reload fails and **the old certificate keeps being served**; a restart or reboot would take the site down.
-- Always check what is actually served from outside: \`openssl s_client -connect host:443 -servername host </dev/null\`.
+nginx reads ssl_certificate (the leaf followed by the intermediates) and ssl_certificate_key **at start and reload only**, and then keeps them in memory. That one detail has three consequences:
+- Replacing the files changes nothing until you run \`systemctl reload nginx\`.
+- If the new files are broken (missing, key mismatch), \`nginx -t\` fails, the reload fails and **the old certificate keeps being served**. A restart or a reboot, on the other hand, would take the site down.
+- Because the files on disk and the copy in memory can differ, always check from outside what is actually served: \`openssl s_client -connect host:443 -servername host </dev/null\`.
 
 :::practice
-Q: You replaced the certificate file an hour ago but clients still see the old certificate. You have not run anything else. Why?
-A: nginx reads certificates only at **start and reload**. Until \`nginx -t && systemctl reload nginx\`, it keeps serving the copy in memory.
-Q: Why is a reload safer than a restart after changing certificate files?
+Q: You replaced the certificate file an hour ago, but clients still see the old certificate. You have not run anything else. Why?
+A: nginx reads certificates only at **start and reload**. Until you run \`nginx -t && systemctl reload nginx\`, it keeps serving the copy in memory.
+Q: Why is a reload safer than a restart after you change certificate files?
 A: If the new files are broken, the reload fails and the **old certificate keeps being served**. A restart with broken files would stop nginx and take the site down.
 :::
 
 ### Time
-Validity checks use the client's clock. A client whose clock is years off rejects every certificate (not yet valid / expired); NTP problems surface as TLS errors.
+Validity checks use the client's clock, not the server's. So a client whose clock is years off rejects every certificate (as not yet valid or expired). This is why NTP problems often surface as TLS errors.
 
 :::practice
 Q: A freshly installed VM gets "certificate is not yet valid" for every HTTPS site. What do you check first?
-A: The **VM's clock** (\`timedatectl\`): it is probably set to a date before the certificates' Not Before. Fix time synchronisation (see the [NTP lesson](#/lesson/ntp/internals)).
+A: The **VM's clock** (\`timedatectl\`). It is probably set to a date before the certificates' Not Before. Fix time synchronisation (see the [NTP lesson](#/lesson/ntp/internals)).
 Q: Whose clock decides whether a certificate has expired: the server's or the client's?
-A: The **client's**: validity is checked by the client that verifies the certificate.
+A: The **client's**. Validity is checked by the client that verifies the certificate.
 :::
 
 `,
@@ -197,7 +213,7 @@ A: The **client's**: validity is checked by the client that verifies the certifi
   ],
 
   configIntro: `
-TLS configuration is mostly about **which files** a server loads and **which roots** a client trusts. The chain inspector below verifies the lab's certificates the way OpenSSL does: pick a server certificate, the chain the server sends and the client's trust store, and see each step and the resulting error.
+TLS configuration mostly comes down to two things: **which files** a server loads and **which roots** a client trusts. The chain inspector below verifies the lab's certificates the way OpenSSL does. You pick a server certificate, the chain the server sends and the client's trust store, and it shows you each step and the error that results.
 `,
 
   configFiles: [
@@ -233,15 +249,15 @@ TLS configuration is mostly about **which files** a server loads and **which roo
 
   troubleshootingIntro: `
 ### Read the error, then look at what the server actually sends
-TLS errors are precise: the error number tells you which of the four checks failed. The method is to reproduce the error with a client that shows details, then compare what the server sends with what you expected.
+TLS errors are precise: the error number tells you which of the four checks failed. So the method is to reproduce the error with a client that shows details, and then compare what the server sends with what you expected it to send.
 
-1. **Reproduce with a client that verifies.** Run \`curl -v -I https://NAME/\`. The last lines name the failure, and the error number tells you which check failed (see the table in "What is it").
-2. **See what the server actually sends.** Run \`openssl s_client -connect NAME:443 -servername NAME </dev/null\`. Count the certificates under "Certificate chain", and read the "depth" of the error and the "Verify return code". To inspect the server's own certificate, pipe the output into \`openssl x509 -noout -subject -dates -ext subjectAltName\`.
-3. **Compare with the files on the server.** \`openssl x509 -noout -subject -enddate -in /etc/ssl/certs/...\` shows what is on disk. If the served certificate differs, nginx has not loaded the new files yet: check \`nginx -t\` and \`journalctl -u nginx\`, then reload.
-4. **Only some clients fail?** Then the server is probably fine. Compare the clients' trust stores and their clocks (a wrong clock makes valid certificates look expired or not yet valid).
-5. **No TLS at all** (connection refused, timeout)? That is a TCP problem, not TLS: check the listener (\`ss -tlnp\`), the firewall and routing. A handshake that stalls right after the ClientHello, on one network path only, can be an [MTU](#/lesson/mtu/what) problem, because the server's certificate message fills full-size packets.
+1. **Reproduce with a client that verifies.** Run \`curl -v -I https://NAME/\`. Use a client that verifies, so that it reports the failure instead of skipping the check. The last lines name the failure, and the error number tells you which check failed (see the table in "What is it").
+2. **See what the server actually sends.** Run \`openssl s_client -connect NAME:443 -servername NAME </dev/null\`. Count the certificates under "Certificate chain", then read the "depth" of the error and the "Verify return code". If you want to inspect the server's own certificate, pipe the output into \`openssl x509 -noout -subject -dates -ext subjectAltName\`.
+3. **Compare with the files on the server.** \`openssl x509 -noout -subject -enddate -in /etc/ssl/certs/...\` shows what is on disk. If the served certificate is different, nginx hasn't loaded the new files yet. Check \`nginx -t\` and \`journalctl -u nginx\`, then reload.
+4. **Only some clients fail?** Then the server is probably fine, since other clients get through. Compare the clients' trust stores and their clocks (a wrong clock makes valid certificates look expired or not yet valid).
+5. **No TLS at all** (connection refused, timeout)? That's a TCP problem, not a TLS one, so check the listener (\`ss -tlnp\`), the firewall and routing. There's one case that looks similar: a handshake that stalls right after the ClientHello, on one network path only, can be an [MTU](#/lesson/mtu/what) problem, because the server's certificate message fills full-size packets.
 
-How to read the depth of an OpenSSL error (depth 0 is the server's own certificate, higher numbers go up the chain):
+Here's how to read the depth of an OpenSSL error. Depth 0 is the server's own certificate, and higher numbers go up the chain:
 
 | depth of the error | usually means |
 |---|---|
@@ -252,9 +268,9 @@ How to read the depth of an OpenSSL error (depth 0 is the server's own certifica
 
 :::practice
 Q: You installed a renewed certificate on srv01, but \`openssl s_client\` still shows the old expiry date. What is the most likely reason?
-A: nginx has **not loaded** the new files: it reads them only at start and reload. Run \`nginx -t\`, then \`systemctl reload nginx\` (and check the journal if the reload fails).
+A: nginx has **not loaded** the new files, because it reads them only at start and reload. Run \`nginx -t\`, then \`systemctl reload nginx\` (and check the journal if the reload fails).
 Q: Only one colleague's laptop gets "certificate is not yet valid" for every internal site. Where do you look?
-A: At that laptop: its **clock** is probably behind. The server is fine, since other clients succeed.
+A: At that laptop. Its **clock** is probably behind. The server is fine, since other clients succeed.
 :::
 
 `,

@@ -185,43 +185,44 @@ export const AD_KERBEROS_LESSON: Lesson = {
   title: 'Active Directory, DNS and Kerberos',
   level: 'intermediate',
   mode: 'simulated',
-  summary: 'How domain controllers, AD-integrated DNS, Kerberos, time, secure channels, replication and Group Policy depend on each other, and how to find which link broke without restarting domain controllers at random.',
+  summary: `How domain controllers, AD-integrated DNS, Kerberos, time, secure channels, replication and Group Policy depend on each other. Once you can see those dependencies, you can find which link broke without restarting domain controllers at random.`,
   concepts: ['ad.dns', 'ad.kerberos', 'ad.gpo', 'win.services', 'dns.resolution', 'dns.zone', 'tcp.handshake', 'ops.recovery'],
 
   what: `
-**Active Directory Domain Services (AD DS)** is Microsoft's **directory service**: one central database of users, groups, computers, service accounts and Group Policy Objects, instead of a user list on every computer. **Domain controllers (DCs)** hold it and replicate it between them. A **joined** computer trusts the DCs to check users' passwords; the DCs trust the computer through its **machine password**.
+**Active Directory Domain Services (AD DS)** is Microsoft's **directory service**. That means one central database of users, groups, computers, service accounts and Group Policy Objects, instead of a separate user list on every computer. **Domain controllers (DCs)** hold that database and replicate it between them. Trust runs in both directions: a **joined** computer trusts the DCs to check users' passwords, and the DCs trust the computer through its **machine password**.
 
-AD depends on [DNS](#/lesson/transport/what) (to find DCs), [Kerberos](#/lesson/kerberos/what) (logons and single sign-on), [time synchronisation](#/lesson/ntp/what) (Kerberos refuses clocks more than 5 minutes apart) and network reachability to the DC's ports. If any of these breaks, domain logons break.
+AD doesn't work alone. It depends on [DNS](#/lesson/transport/what) (to find DCs), [Kerberos](#/lesson/kerberos/what) (logons and single sign-on), [time synchronisation](#/lesson/ntp/what) (Kerberos refuses clocks more than 5 minutes apart) and network reachability to the DC's ports. If any one of these breaks, domain logons break with it.
 
 ### What a domain gives you
-- **One identity everywhere.** \`CORP\\dana\` logs on to any joined PC and opens file shares, intranet sites and RDP sessions without typing her password again (single sign-on through Kerberos).
-- **Central authorisation.** Security groups end up in the user's access token, which every server's ACLs and user rights check.
+- **One identity everywhere.** \`CORP\\dana\` logs on to any joined PC, and then opens file shares, intranet sites and RDP sessions without typing her password again (that's single sign-on through Kerberos).
+- **Central authorisation.** A user's security groups end up in her access token, and every server's ACLs and user rights check that token.
 - **Central configuration.** Group Policy pushes security baselines, drive mappings, firewall rules and software settings to thousands of machines.
 
 :::practice
-Q: dana logs on to a PC in the morning and later opens a file share and an intranet site without typing her password again. Which mechanism makes that possible?
+Q: dana logs on to a PC in the morning, and later she opens a file share and an intranet site without typing her password again. Which mechanism makes that possible?
 A: **Single sign-on through Kerberos**: her TGT from the logon is used to get service tickets for each server.
 Q: A security baseline must reach 800 PCs. Which part of AD delivers it?
-A: **Group Policy**: GPOs linked to the domain or OUs push the settings to every computer in scope.
+A: **Group Policy**: GPOs linked to the domain or to OUs push the settings to every computer in scope.
 :::
 
 ### The services on a domain controller
+A DC is several services working together. You'll meet each of them again when something breaks:
 - **AD DS** (service \`NTDS\`): the database \`ntds.dit\`, LDAP on 389/636, Global Catalog on 3268/3269, multi-master replication.
-- **DNS Server** (service \`DNS\`): usually on every DC, hosting **AD-integrated zones** (\`corp.lab\` and \`_msdcs.corp.lab\`) stored in the directory and replicated with it.
+- **DNS Server** (service \`DNS\`): usually on every DC. It hosts the **AD-integrated zones** (\`corp.lab\` and \`_msdcs.corp.lab\`), which are stored in the directory and replicated with it.
 - **Kerberos Key Distribution Center** (service \`Kdc\`): issues tickets on port 88.
 - **Netlogon**: registers the DC's DNS records, answers DC-locator pings, maintains secure channels and handles NTLM pass-through.
-- **DFS Replication** (\`DFSR\`): replicates the **SYSVOL** folder that holds GPO files and logon scripts.
-- **Windows Time** (\`W32Time\`): the domain time hierarchy. The **PDC emulator** is the root and should be the only DC that syncs to an external NTP source.
+- **DFS Replication** (\`DFSR\`): replicates the **SYSVOL** folder, which holds GPO files and logon scripts.
+- **Windows Time** (\`W32Time\`): runs the domain time hierarchy. The **PDC emulator** is the root of it, and it should be the only DC that syncs to an external NTP source.
 
 :::practice
 Q: Which DC service registers the SRV records that clients use to find domain controllers?
 A: **Netlogon**.
-Q: GPO files on one DC are older than on the others, while users and groups replicate fine. Which service is at fault?
+Q: The GPO files on one DC are older than on the others, while users and groups replicate fine. Which service is at fault?
 A: **DFS Replication (DFSR)**, which replicates SYSVOL separately from the AD database.
 :::
 
 ### Where you meet it
-Almost every organisation with Windows clients: logons, file servers, Exchange/SQL/IIS with integrated authentication, RDP to servers, VPN and Wi-Fi (RADIUS/NPS) authentication, and Linux servers joined with SSSD.
+You'll find it in almost every organisation with Windows clients. It's behind logons, file servers, Exchange/SQL/IIS with integrated authentication, RDP to servers, VPN and Wi-Fi (RADIUS/NPS) authentication, and Linux servers joined with SSSD.
 
 > Example output: **Windows Server 2022** DCs (\`dc01\` 10.0.20.5 holds the FSMO roles, \`dc02\` 10.0.20.6), **Windows 11 23H2** clients and Ubuntu 24.04 / RHEL 9 members in \`corp.lab\` (NetBIOS name \`CORP\`); Windows Server 2019 behaves the same.
 >
@@ -230,89 +231,95 @@ Almost every organisation with Windows clients: logons, file servers, Exchange/S
 
   internals: `
 ### 1. DNS and the DC locator
-Clients do not have a list of DCs. They **ask DNS**. When a DC starts, Netlogon registers records such as:
+Clients don't carry a list of DCs. They **ask DNS**. So how do the DCs get into DNS? When a DC starts, Netlogon registers records such as:
 - \`_ldap._tcp.dc._msdcs.corp.lab\` SRV → every DC (port 389)
 - \`_ldap._tcp.Default-First-Site-Name._sites.dc._msdcs.corp.lab\` SRV → DCs in that site
 - \`_kerberos._tcp.corp.lab\` and \`_kerberos._udp.corp.lab\` SRV → every KDC (port 88)
 - \`_ldap._tcp.gc._msdcs.corp.lab\` SRV → Global Catalog servers (port 3268)
 - \`<DSA-GUID>._msdcs.corp.lab\` CNAME → the DC's host name (used by **replication partners** to find each other)
 
-The full list is in \`%SystemRoot%\\System32\\config\\netlogon.dns\` on each DC. The client's Netlogon service (the **DC locator**) queries the site-specific record, then the generic one, sends a **CLDAP ping** (UDP 389) to the DCs returned, and uses the first one that answers. \`nltest /dsgetdc:corp.lab\` runs exactly this process.
+The full list is in \`%SystemRoot%\\System32\\config\\netlogon.dns\` on each DC. On the client side, the Netlogon service (the **DC locator**) does the searching. It queries the site-specific record, then the generic one, sends a **CLDAP ping** (UDP 389) to the DCs that come back, and uses the first one that answers. If you want to watch it, \`nltest /dsgetdc:corp.lab\` runs exactly this process.
 
 > **Rule:** every domain member must use **only** AD DNS servers. A public resolver or a home router as *secondary* DNS does not "add redundancy": it answers NXDOMAIN for \`corp.lab\`, the client caches the negative answer, and logons, Group Policy and file shares fail intermittently. If clients need Internet names, the AD DNS servers forward to the Internet (DNS Server forwarders), not the other way round.
 
-On the DCs themselves: preferred DNS = **another DC**, alternate = its own IP, \`127.0.0.1\` last. A DC that points only to itself may wait at boot for its own DNS, which waits for AD (DNS Server event 4013).
+The DCs themselves need care too. Set them up like this: preferred DNS = **another DC**, alternate = its own IP, \`127.0.0.1\` last. Why not point a DC only at itself? Because at boot it may wait for its own DNS, which in turn waits for AD (DNS Server event 4013).
 
 :::practice
 Q: Which SRV record would a client in the site "Branch1" query first to find a domain controller of corp.lab?
-A: \`_ldap._tcp.Branch1._sites.dc._msdcs.corp.lab\`, the site-specific record; then the generic \`_ldap._tcp.dc._msdcs.corp.lab\`.
+A: \`_ldap._tcp.Branch1._sites.dc._msdcs.corp.lab\`, the site-specific record; after that the generic \`_ldap._tcp.dc._msdcs.corp.lab\`.
 Q: A new DC was installed. What should its own DNS client settings be?
-A: Preferred DNS = **another DC**, alternate = its own IP, 127.0.0.1 last. Pointing only at itself can make it wait at boot for its own DNS (event 4013).
+A: Preferred DNS = **another DC**, alternate = its own IP, 127.0.0.1 last. If it points only at itself, it can wait at boot for its own DNS (event 4013).
 :::
 
 ### 2. Kerberos
-Kerberos (RFC 4120) authenticates with **tickets** instead of sending passwords to every server. The Kerberos **realm** of an AD domain is its DNS name in **upper case**: the domain corp.lab is the realm \`CORP.LAB\`. Realm names are case-sensitive, so on a Linux member \`kinit dana@CORP.LAB\` works while \`kinit dana@corp.lab\` asks for a realm that does not exist. Depending on the client's krb5.conf, that fails with "Cannot find KDC for realm" (the lower-case realm is not configured and KDCs are not looked up in DNS) or with "KDC reply did not match expectations" (a DC was found through DNS, which ignores case, and answered for CORP.LAB).
-1. **AS exchange** (Authentication Service). At logon the client sends an **AS-REQ** for \`krbtgt/CORP.LAB\`. The first attempt is rejected with \`KDC_ERR_PREAUTH_REQUIRED\` (normal); the client resends it with a timestamp encrypted with the user's password-derived key. The KDC decrypts it: wrong key → bad password (Security 4771, code 0x18); timestamp more than **5 minutes** off → \`KRB_AP_ERR_SKEW\` (0x25). Success → **AS-REP** with a **TGT** (Ticket-Granting Ticket), valid 10 hours, renewable for 7 days. DC logs Security **4768**.
-2. **TGS exchange** (Ticket-Granting Service). To open \`\\\\fs01\\data\` the client sends a **TGS-REQ** with its TGT, naming the **SPN** \`cifs/fs01.corp.lab\`. The KDC searches the directory for the account that has that SPN in its \`servicePrincipalName\` attribute and returns a **service ticket** encrypted with **that account's key**. DC logs **4769**. No account → \`KDC_ERR_S_PRINCIPAL_UNKNOWN\` and Windows falls back to NTLM.
-3. **AP exchange**. The client sends the service ticket inside the application protocol (SMB, HTTP Negotiate, LDAP, RDP/CredSSP). fs01 decrypts it with its own key; no DC is contacted. If the key does not match (the SPN belongs to another account, e.g. a duplicate), the server cannot decrypt it: \`KRB_AP_ERR_MODIFIED\`.
+Kerberos (RFC 4120) authenticates with **tickets**, so that passwords aren't sent to every server. Before the exchanges, one naming rule. The Kerberos **realm** of an AD domain is its DNS name in **upper case**: the domain corp.lab is the realm \`CORP.LAB\`. Realm names are case-sensitive, so on a Linux member \`kinit dana@CORP.LAB\` works while \`kinit dana@corp.lab\` asks for a realm that does not exist. How that fails depends on the client's krb5.conf. You get either "Cannot find KDC for realm" (the lower-case realm is not configured and KDCs are not looked up in DNS) or "KDC reply did not match expectations" (a DC was found through DNS, which ignores case, and it answered for CORP.LAB).
 
-The ticket contains the **PAC** (Privilege Attribute Certificate): the user's SID and group SIDs, signed by the KDC. The server builds the access token from it, which is why a user added to a group needs a **new TGT** (log off/on, or \`klist purge\` for new service tickets after the TGT is renewed) before the new access works.
+Now the three exchanges, in the order they happen:
+1. **AS exchange** (Authentication Service). At logon the client sends an **AS-REQ** for \`krbtgt/CORP.LAB\`. The first attempt is rejected with \`KDC_ERR_PREAUTH_REQUIRED\`, and that's normal. The client then resends it with a timestamp encrypted with the user's password-derived key, and the KDC tries to decrypt it. Wrong key → bad password (Security 4771, code 0x18). Timestamp more than **5 minutes** off → \`KRB_AP_ERR_SKEW\` (0x25). Success → **AS-REP** with a **TGT** (Ticket-Granting Ticket), valid 10 hours and renewable for 7 days. The DC logs Security **4768**.
+2. **TGS exchange** (Ticket-Granting Service). Say the user opens \`\\\\fs01\\data\`. The client sends a **TGS-REQ** with its TGT, naming the **SPN** \`cifs/fs01.corp.lab\`. The KDC searches the directory for the account that has that SPN in its \`servicePrincipalName\` attribute, and returns a **service ticket** encrypted with **that account's key**. The DC logs **4769**. If no account has the SPN → \`KDC_ERR_S_PRINCIPAL_UNKNOWN\`, and Windows falls back to NTLM.
+3. **AP exchange**. The client sends the service ticket inside the application protocol (SMB, HTTP Negotiate, LDAP, RDP/CredSSP). fs01 decrypts it with its own key, and no DC is contacted. But what if the key doesn't match, because the SPN belongs to another account (a duplicate, for example)? Then the server can't decrypt the ticket: \`KRB_AP_ERR_MODIFIED\`.
 
-**SPNs** (Service Principal Names) are \`service/host[:port]\` strings: \`HOST/app01.corp.lab\` (covers cifs, RPC and many others), \`HTTP/intranet.corp.lab\`, \`MSSQLSvc/sql01.corp.lab:1433\`, \`TERMSRV/app01.corp.lab\`. Computer accounts register their own; a service running as a domain user account needs SPNs on **that** account. An SPN must be unique in the forest.
+The ticket also carries the **PAC** (Privilege Attribute Certificate): the user's SID and group SIDs, signed by the KDC. The server builds the access token from it. That explains something you'll see often: a user who was added to a group needs a **new TGT** (log off/on, or \`klist purge\` for new service tickets after the TGT is renewed) before the new access works.
 
-**NTLM fallback**: when Kerberos cannot be used (access by IP address, unknown SPN, no KDC reachable), Windows uses NTLM challenge/response, which the server validates through its Netlogon secure channel to a DC (DC logs **4776**). It works, but it is weaker and is increasingly blocked by policy, so "it only works by IP" or "it only works with NTLM" is a symptom of a Kerberos problem, not a solution.
+**SPNs** (Service Principal Names) are strings of the form \`service/host[:port]\`: \`HOST/app01.corp.lab\` (covers cifs, RPC and many others), \`HTTP/intranet.corp.lab\`, \`MSSQLSvc/sql01.corp.lab:1433\`, \`TERMSRV/app01.corp.lab\`. Computer accounts register their own. A service that runs as a domain user account is different: it needs its SPNs on **that** account. And an SPN must be unique in the forest.
+
+**NTLM fallback**: when Kerberos can't be used (access by IP address, unknown SPN, no KDC reachable), Windows uses NTLM challenge/response instead, which the server validates through its Netlogon secure channel to a DC (the DC logs **4776**). It works, but it is weaker and is increasingly blocked by policy. So when you hear "it only works by IP" or "it only works with NTLM", treat it as a symptom of a Kerberos problem, not as a solution.
 
 :::practice
 Q: A user was added to the group "Finance-Share" five minutes ago and still gets "Access denied" on the finance share. Why, and what makes it work?
-A: Group membership travels in the **PAC** of the user's tickets, which were issued before the change. The user needs a **new TGT** (log off and on), after which new service tickets carry the group.
-Q: A web application runs as \`CORP\\svc-intranet\` and users reach it as \`https://portal.corp.lab\`. Which SPN must exist, and on which account?
+A: Group membership travels in the **PAC** of the user's tickets, and those were issued before the change. The user needs a **new TGT** (log off and on), after which new service tickets carry the group.
+Q: A web application runs as \`CORP\\svc-intranet\`, and users reach it as \`https://portal.corp.lab\`. Which SPN must exist, and on which account?
 A: \`HTTP/portal.corp.lab\`, on the **svc-intranet** account (the account the service runs as), and on no other account.
 :::
 
 ### 3. Time
-Kerberos timestamps make **time a hard dependency**. The default "Maximum tolerance for computer clock synchronization" is **5 minutes**. The hierarchy:
+Kerberos puts timestamps in its messages, and that makes **time a hard dependency**. The default "Maximum tolerance for computer clock synchronization" is **5 minutes**. So where does each machine get its time? From a hierarchy:
 - Members (\`Type = NT5DS\`) sync from a DC in their domain.
 - DCs sync from the **PDC emulator** of the domain (or a DC higher in the hierarchy).
 - The PDC emulator of the forest root syncs from a **reliable external source** (\`Type = NTP\`, \`w32tm /config /manualpeerlist:... /syncfromflags:manual /reliable:yes /update\`).
-If the PDC emulator free-runs, the whole domain drifts together (logons still work, but Linux hosts, appliances and other forests using real NTP drift away). If a single client drifts (a VM restored from snapshot), only that client fails. On that client, \`w32tm /query /source\` shows \`Local CMOS Clock\` (or \`Free-running System Clock\`) instead of a DC: it has left the domain hierarchy. Put it back with \`w32tm /config /syncfromflags:domhier /update\` followed by \`w32tm /resync\`, and check that the hypervisor's own time synchronisation is not fighting W32Time. On the DC, its failed logons show as Security event 4771 with failure code **0x25** (clock skew).
+Two failures are worth telling apart. If the PDC emulator free-runs, the whole domain drifts together (logons still work, but Linux hosts, appliances and other forests using real NTP drift away). If a single client drifts (a VM restored from snapshot, say), only that client fails. On that client, \`w32tm /query /source\` shows \`Local CMOS Clock\` (or \`Free-running System Clock\`) instead of a DC, which tells you it has left the domain hierarchy. Put it back with \`w32tm /config /syncfromflags:domhier /update\` followed by \`w32tm /resync\`, and check that the hypervisor's own time synchronisation is not fighting W32Time. On the DC, that client's failed logons show as Security event 4771 with failure code **0x25** (clock skew).
 
 :::practice
 Q: In a single-domain forest, which DC should sync from external NTP servers, and how do all the others get their time?
-A: The DC holding the **PDC emulator** role. Other DCs sync from it (or from a DC higher up), and members sync from a DC in their domain (NT5DS).
+A: The DC that holds the **PDC emulator** role. Other DCs sync from it (or from a DC higher up), and members sync from a DC in their domain (NT5DS).
 Q: Every machine in the domain is 4 minutes behind the real time, but logons work. Why do they work, and what still breaks?
 A: Everyone drifts **together**, so Kerberos sees no skew between clients and DCs. Systems that use real NTP (Linux hosts, appliances, other forests) can drift away and fail, and logs no longer match real time. Configure the PDC emulator with an external source.
 :::
 
 ### 4. Secure channel and machine accounts
-Joining a computer creates a computer object (\`WS07$\`) with a **machine password** known to both the computer (stored as an LSA secret) and AD. Netlogon uses it to build a **secure channel** to a DC at boot, and the computer changes it automatically every 30 days. If the two copies diverge (snapshot restore, object reset, duplicate name), the computer can no longer authenticate: "The trust relationship between this workstation and the primary domain failed." The repair resets the password on both sides: \`Test-ComputerSecureChannel -Repair\` or \`Reset-ComputerMachinePassword\`.
+When you join a computer, AD creates a computer object (\`WS07$\`) with a **machine password**. Both sides know it: the computer (which stores it as an LSA secret) and AD. Netlogon uses it to build a **secure channel** to a DC at boot, and the computer changes it automatically every 30 days.
+
+What happens if the two copies diverge (snapshot restore, object reset, duplicate name)? The computer can no longer authenticate, and you see: "The trust relationship between this workstation and the primary domain failed." The repair resets the password on both sides: \`Test-ComputerSecureChannel -Repair\` or \`Reset-ComputerMachinePassword\`.
 
 :::practice
 Q: A VM was rolled back to a snapshot from two months ago. After it starts, domain logons fail with "The trust relationship ... failed". Why?
-A: The computer changed its machine password since the snapshot, so its restored copy no longer matches the one in AD. The secure channel cannot be built.
+A: The computer has changed its machine password since the snapshot, so its restored copy no longer matches the one in AD. The secure channel can't be built.
 Q: What repairs it without leaving and re-joining the domain?
 A: \`Test-ComputerSecureChannel -Repair -Credential DOMAIN\\admin\` (or \`Reset-ComputerMachinePassword\`), run with a local administrator logon.
 :::
 
 ### 5. Replication
-Replication partners find each other through DNS too, using the \`<DSA-GUID>._msdcs.corp.lab\` CNAME of each DC. Error **8524** ("The DSA operation is unable to proceed because of a DNS lookup failure") in \`repadmin /replsummary\` means that lookup failed: check the DNS client settings of the DC that reports it, and whether its partner registered its records.
+Replication partners find each other through DNS too, using the \`<DSA-GUID>._msdcs.corp.lab\` CNAME of each DC. So when \`repadmin /replsummary\` shows error **8524** ("The DSA operation is unable to proceed because of a DNS lookup failure"), it means that lookup failed. Check the DNS client settings of the DC that reports it, and whether its partner registered its records.
 
-Every DC has a writable copy. Each change increments the DC's **USN**; partners remember the highest USN they have seen from each DC (the *up-to-dateness vector*) and **pull** what is new over RPC. Within a site, change notification triggers replication within about 15 seconds; between sites, on the site-link schedule (default 180 minutes). The **KCC** on each DC builds the connection objects automatically. Deleted objects become **tombstones** kept for the **tombstone lifetime** (180 days in forests created on Server 2003 SP1 or later); a DC that has not replicated for longer than that must not be reconnected (it could reintroduce deleted objects as *lingering objects*), so replication refuses with error 8614 and event 2042.
+Here's how replication itself works. Every DC has a writable copy. Each change increments the DC's **USN**; partners remember the highest USN they have seen from each DC (the *up-to-dateness vector*) and **pull** what is new over RPC. Within a site, change notification triggers replication within about 15 seconds. Between sites, it runs on the site-link schedule (default 180 minutes). The **KCC** on each DC builds the connection objects automatically.
 
-SYSVOL is replicated separately by **DFSR**. AD replication healthy + DFSR broken = GPO version in AD (\`gPCVersion\`) does not match the files on that DC, and clients see inconsistent policy.
+Deletions need special handling. Deleted objects become **tombstones**, which are kept for the **tombstone lifetime** (180 days in forests created on Server 2003 SP1 or later). A DC that has not replicated for longer than that must not be reconnected, because it could reintroduce deleted objects as *lingering objects*. So replication refuses with error 8614 and event 2042.
+
+SYSVOL is replicated separately, by **DFSR**. That gives you a failure that's easy to miss: AD replication healthy + DFSR broken = GPO version in AD (\`gPCVersion\`) does not match the files on that DC, and clients see inconsistent policy.
 
 :::practice
 Q: A password change made on dc01 is not accepted by dc02 an hour later. \`repadmin /replsummary\` shows failures with error 8524 on dc02. Where do you look?
 A: At **DNS**: dc02 cannot resolve dc01's \`<DSA-GUID>._msdcs\` CNAME. Check dc02's DNS client settings and whether dc01 registered its records.
-Q: AD replication is healthy but clients get different policy settings depending on which DC they use. What else replicates and may be broken?
+Q: AD replication is healthy, but clients get different policy settings depending on which DC they use. What else replicates and may be broken?
 A: **SYSVOL**, which is replicated separately by DFSR. A DC with stale SYSVOL serves old GPO files.
 :::
 
 ### 6. Group Policy
-The Group Policy Client service (**gpsvc**) applies **computer** policy at boot and **user** policy at logon, then refreshes in the background every 90 minutes ± up to 30 (DCs every 5 minutes). It asks LDAP which GPOs are linked to the site, domain and OUs of the computer/user (and filtered by security groups and WMI filters), then reads each GPO's files from **SYSVOL** over SMB using Kerberos. Failures: LDAP/Kerberos to the DC (System event **1030**), reading \`gpt.ini\` from SYSVOL (**1058**), or a client-side extension failing (Operational log **7016**).
+The Group Policy Client service (**gpsvc**) applies **computer** policy at boot and **user** policy at logon, then refreshes in the background every 90 minutes ± up to 30 (DCs every 5 minutes). It works in two steps. First it asks LDAP which GPOs are linked to the site, domain and OUs of the computer/user (and filtered by security groups and WMI filters). Then it reads each GPO's files from **SYSVOL** over SMB, using Kerberos. Each step has its own failure: LDAP/Kerberos to the DC (System event **1030**), reading \`gpt.ini\` from SYSVOL (**1058**), or a client-side extension failing (Operational log **7016**).
 
 :::practice
 Q: \`gpupdate\` reports event 1030. Which step failed: reading the GPO list or reading the files?
-A: Reading the **GPO list**: 1030 means the LDAP/Kerberos query to the DC failed. (1058 would mean reading gpt.ini from SYSVOL failed.)
+A: Reading the **GPO list**: 1030 means the LDAP/Kerberos query to the DC failed. (1058 would mean that reading gpt.ini from SYSVOL failed.)
 Q: How often is computer policy refreshed in the background on a member, and on a DC?
 A: Every **90 minutes ± up to 30** on members, every **5 minutes** on DCs, plus at boot (computer) and logon (user).
 :::
@@ -385,7 +392,7 @@ A: Every **90 minutes ± up to 30** on members, every **5 minutes** on DCs, plus
   ],
 
   configIntro: `
-AD configuration lives in three places: the **directory** itself (users, computers, SPNs, GPO links, site and replication topology), **files** on the DCs (ntds.dit, SYSVOL, netlogon.dns) and **per-machine settings** (DNS client, W32Time registry, sssd.conf on Linux). The settings below cause most incidents. Change them with the supported tools (\`w32tm /config\`, \`setspn -S\`, \`Set-DnsClientServerAddress\`, Group Policy), not by editing the registry or ntds.dit, and verify with the matching query command.
+AD configuration lives in three places: the **directory** itself (users, computers, SPNs, GPO links, site and replication topology), **files** on the DCs (ntds.dit, SYSVOL, netlogon.dns) and **per-machine settings** (DNS client, W32Time registry, sssd.conf on Linux). The settings below are the ones that cause most incidents. When you change them, use the supported tools (\`w32tm /config\`, \`setspn -S\`, \`Set-DnsClientServerAddress\`, Group Policy) rather than editing the registry or ntds.dit, and then verify with the matching query command.
 `,
 
   configFiles: [
@@ -436,35 +443,35 @@ AD configuration lives in three places: the **directory** itself (users, compute
   ],
 
   operateIntro: `
-> **Record every change** and when you made it (proc:incident-record): AD changes replicate, so a mistake spreads to every DC within minutes. Check replication (\`repadmin /replsummary\`) before restarting anything on a DC.
+> **Record every change** and when you made it (proc:incident-record). The reason is that AD changes replicate, so a mistake spreads to every DC within minutes. And before you restart anything on a DC, check replication (\`repadmin /replsummary\`).
 
 `,
   troubleshootingIntro: `
 ### Follow the chain, and stop at the first broken link
-A domain logon depends on a chain of other services: DNS to find a DC, the network to reach it, correct time for Kerberos, and a working trust between the computer and the domain. A break anywhere in the chain looks the same to the user ("cannot log on"), so check the links in order.
+A domain logon depends on a chain of other services: DNS to find a DC, the network to reach it, correct time for Kerberos, and a working trust between the computer and the domain. A break anywhere in that chain looks the same to the user ("cannot log on"). That's why you check the links in order, starting with the one everything else relies on.
 
-1. **Network and DNS.** Does the client use **only** the AD DNS servers? Does \`Resolve-DnsName -Type SRV _ldap._tcp.dc._msdcs.corp.lab\` return the domain controllers? Without these SRV records the client cannot find any DC.
-2. **DC locator and reachability.** \`nltest /dsgetdc:corp.lab /force\` asks Windows to find a DC right now. \`Test-NetConnection dc01 -Port 88\` (Kerberos), \`-Port 389\` (LDAP) and \`-Port 445\` (SMB) test that the DC's key ports answer.
-3. **Time.** \`w32tm /query /source\` shows where the computer gets its time; compare its clock with the DC's. More than 5 minutes apart, and Kerberos fails.
-4. **Kerberos.** \`klist\` lists the tickets of the current session, and \`klist get <SPN>\` requests a new one. On the DC, Security events 4768 (ticket requested), 4769 (service ticket) and 4771 (pre-authentication failed) show the KDC's side.
+1. **Network and DNS.** Does the client use **only** the AD DNS servers? Does \`Resolve-DnsName -Type SRV _ldap._tcp.dc._msdcs.corp.lab\` return the domain controllers? Without these SRV records the client can't find any DC.
+2. **DC locator and reachability.** \`nltest /dsgetdc:corp.lab /force\` asks Windows to find a DC right now. Then \`Test-NetConnection dc01 -Port 88\` (Kerberos), \`-Port 389\` (LDAP) and \`-Port 445\` (SMB) test that the DC's key ports answer.
+3. **Time.** \`w32tm /query /source\` shows where the computer gets its time, and you compare its clock with the DC's. If they are more than 5 minutes apart, Kerberos fails.
+4. **Kerberos.** \`klist\` lists the tickets of the current session, and \`klist get <SPN>\` requests a new one. On the DC, Security events 4768 (ticket requested), 4769 (service ticket) and 4771 (pre-authentication failed) show you the KDC's side.
 5. **Secure channel.** \`nltest /sc_verify:corp.lab\` tests the computer's own trust with the domain (its machine password).
 6. **Group Policy.** \`gpupdate /force\`, \`gpresult /r\` and the GroupPolicy Operational log show whether policy applies.
-7. **DC health.** \`dcdiag /q\`, \`repadmin /replsummary\` and the DFSR log, on **every** DC, show whether the DCs themselves are healthy and replicating.
+7. **DC health.** \`dcdiag /q\`, \`repadmin /replsummary\` and the DFSR log, run on **every** DC, show whether the DCs themselves are healthy and replicating.
 
 :::practice
 Q: \`Resolve-DnsName -Type SRV _ldap._tcp.dc._msdcs.corp.lab\` fails on a client, but its Internet browsing works. Which link is broken, and what do you check?
-A: The first one, **DNS**: the client probably uses a DNS server that is not an AD DNS server (a router or public resolver). Check \`Get-DnsClientServerAddress\`.
-Q: DNS and the DC locator work, \`Test-NetConnection dc01 -Port 88\` succeeds, but logons still fail with clock skew errors. Which link, and which command shows the client's time source?
+A: The first one, **DNS**: the client probably uses a DNS server that is not an AD DNS server (a router or a public resolver). Check \`Get-DnsClientServerAddress\`.
+Q: DNS and the DC locator work, and \`Test-NetConnection dc01 -Port 88\` succeeds, but logons still fail with clock skew errors. Which link is it, and which command shows the client's time source?
 A: **Time**. \`w32tm /query /source\` (and compare the clock with the DC's).
 :::
 
 ### Workaround versus fix
-Some actions hide the symptom without fixing the cause: adding a hosts-file entry for the DC, raising the clock skew tolerance, accessing a share by IP address (which forces the weaker NTLM), removing and rejoining every broken PC to the domain, or restarting all DCs "to clear it". The real fix is the configuration that caused the problem: the DNS settings, the time source, the SPN on the right account, the snapshot practice, or the firewall rule.
+Some actions hide the symptom without fixing the cause. You'll be tempted by all of these: adding a hosts-file entry for the DC, raising the clock skew tolerance, accessing a share by IP address (which forces the weaker NTLM), removing and rejoining every broken PC to the domain, or restarting all DCs "to clear it". The real fix is the configuration that caused the problem: the DNS settings, the time source, the SPN on the right account, the snapshot practice, or the firewall rule.
 
 :::practice
-Q: A file share works by IP address (\`\\\\10.0.20.40\\data\`) but not by name. Why is "use the IP address" a workaround, not a fix?
-A: Access by IP address cannot use Kerberos, so Windows falls back to the weaker **NTLM**. The real problem (DNS, the SPN, Kerberos) is still there.
-Q: Name the real fix for "logons fail on one VM after every snapshot restore" instead of rejoining it each time.
+Q: A file share works by IP address (\`\\\\10.0.20.40\\data\`) but not by name. Why is "use the IP address" a workaround and not a fix?
+A: Access by IP address can't use Kerberos, so Windows falls back to the weaker **NTLM**. The real problem (DNS, the SPN, Kerberos) is still there.
+Q: Name the real fix for "logons fail on one VM after every snapshot restore", as opposed to rejoining it each time.
 A: Fix the **practice**: avoid restoring old snapshots of domain members (or repair the secure channel with Test-ComputerSecureChannel -Repair) and make sure time sync comes from the domain hierarchy.
 :::
 

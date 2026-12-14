@@ -5,75 +5,78 @@ export const VLAN_LESSON: Lesson = {
   moduleId: 'A',
   title: 'VLANs, trunks and inter-VLAN routing',
   level: 'intermediate',
-  summary: 'How one switch carries several separate broadcast domains: access and trunk ports, 802.1Q tags, the PVID/native VLAN, MAC learning per VLAN, and routing between VLANs with router-on-a-stick sub-interfaces.',
+  summary: 'How one switch carries several separate broadcast domains: access ports and trunk ports, 802.1Q tags, the PVID/native VLAN, MAC learning per VLAN, and how a router moves traffic between VLANs with router-on-a-stick sub-interfaces.',
   concepts: ['net.vlan', 'net.arp', 'net.routing'],
 
   what: `
-All the devices a broadcast (such as an ARP request) can reach form one **broadcast domain**: normally every port of a switch. A **VLAN** (virtual LAN) splits one switch into several broadcast domains. Traffic between VLANs has to be **routed**, by a router or a layer-3 switch ([IP networking](#/lesson/ipnet/what)), which is also the place for firewall rules between them.
+Start with a broadcast, such as an ARP request. All the devices that broadcast can reach form one **broadcast domain**, and normally that's every port of a switch. A **VLAN** (virtual LAN) splits one switch into several broadcast domains. Traffic between VLANs then has to be **routed**, by a router or a layer-3 switch ([IP networking](#/lesson/ipnet/what)). That routing point is also the place for firewall rules between the VLANs.
 
 ### Why VLANs are used
+There are three main reasons to split a network this way:
 - **Separation and security**: servers, office PCs, guests, phones and management interfaces each get their own VLAN and subnet, with firewall rules between them.
-- **Smaller broadcast domains**: less broadcast noise (ARP, DHCP), and a broadcast storm stays in its VLAN.
-- **Flexibility**: a port's VLAN is configuration, not cabling.
+- **Smaller broadcast domains**: there's less broadcast noise (ARP, DHCP), and a broadcast storm stays inside its own VLAN.
+- **Flexibility**: which VLAN a port belongs to is a matter of configuration, not cabling.
 
 :::practice
-Q: A guest Wi-Fi and the office PCs share the same switches. How do VLANs keep guests away from office servers?
-A: Guests get their own VLAN and subnet. Their broadcasts never reach the office VLAN, and anything between the two must pass the **router or firewall**, where rules can block it.
+Q: A guest Wi-Fi and the office PCs share the same switches. How do VLANs keep guests away from the office servers?
+A: Guests get their own VLAN and subnet. Their broadcasts never reach the office VLAN, and anything between the two has to pass the **router or firewall**, where rules can block it.
 Q: A broadcast storm starts in VLAN 40. Which other VLANs on the same switch are flooded?
 A: **None.** A broadcast stays inside its own VLAN.
 :::
 
 ### Two kinds of switch ports
-- **Access port**: belongs to one VLAN. Frames go in and out **untagged**. Used for PCs, printers and most servers.
-- **Trunk port**: carries several VLANs over one cable, each frame marked with an **802.1Q tag**. Used between switches, and towards routers or hypervisors that serve several VLANs. One VLAN per trunk may travel **untagged**: the *native VLAN* (or PVID on Linux).
+Every switch port is set up in one of two ways:
+- **Access port**: it belongs to one VLAN, and frames go in and out **untagged**. You use it for PCs, printers and most servers.
+- **Trunk port**: it carries several VLANs over one cable, and each frame is marked with an **802.1Q tag** so the other end knows which VLAN it belongs to. You use it between switches, and towards routers or hypervisors that serve several VLANs. One VLAN per trunk may travel **untagged**: that's the *native VLAN* (or PVID on Linux).
 
 :::practice
 Q: Which port type do you use for a desktop PC, and which for the link to a hypervisor that runs VMs in VLANs 10, 20 and 30?
-A: The PC: an **access port** (one VLAN, untagged). The hypervisor: a **trunk** carrying VLANs 10, 20 and 30 tagged.
+A: For the PC, an **access port** (one VLAN, untagged). For the hypervisor, a **trunk** that carries VLANs 10, 20 and 30 tagged.
 Q: A frame for the native VLAN travels over a trunk. Does it carry an 802.1Q tag?
-A: **No.** The native VLAN (PVID) travels untagged; all other VLANs on the trunk are tagged.
+A: **No.** The native VLAN (PVID) travels untagged, and all the other VLANs on the trunk are tagged.
 :::
 
 ### In the lab
-- **sw01** is a Debian machine acting as a switch: a **VLAN-aware Linux bridge** called br0, configured with ifupdown2 (the same way as Cumulus Linux or Debian).
-- **VLANs**: 10 office (ws01, ws02, ns1), 20 servers (srv01), 30 development (dev01).
-- **rtr01** connects to VLANs 10 and 20 through two access ports, and to VLAN 30 through a **trunk** (its port eth3, tagged with VLAN 30) using the sub-interface **eth3.30**: a *router-on-a-stick*.
+Here's how the lab network uses VLANs:
+- **sw01** is a Debian machine that acts as a switch. It runs a **VLAN-aware Linux bridge** called br0, configured with ifupdown2 (the same way you'd do it on Cumulus Linux or Debian).
+- **VLANs**: 10 is office (ws01, ws02, ns1), 20 is servers (srv01), and 30 is development (dev01).
+- **rtr01** connects to VLANs 10 and 20 through two access ports. It connects to VLAN 30 through a **trunk** (its port eth3, tagged with VLAN 30) using the sub-interface **eth3.30**. This arrangement is called a *router-on-a-stick*.
 
 > Simulated: access and trunk ports (bridge-access, bridge-vids, bridge-pvid), untagged and tagged membership, VLAN sub-interfaces (eth3.30, \`ip link add … type vlan\`), MAC learning per VLAN (bridge fdb), 802.1Q tags in \`tcpdump -e\` and PCAP export, runtime versus saved switch configuration. Not simulated: spanning tree, Q-in-Q, LACP, VLAN-unaware bridges; membership is treated as symmetric.
 `,
 
   internals: `
 ### The 802.1Q tag
-To mark which VLAN a frame belongs to, the switch inserts 4 extra bytes into the Ethernet frame, right after the source MAC address. This is the **802.1Q tag**:
+How does a frame on a trunk say which VLAN it belongs to? The switch inserts 4 extra bytes into the Ethernet frame, right after the source MAC address. Those 4 bytes are the **802.1Q tag**:
 
 \`\`\`
 | dst MAC (6) | src MAC (6) | 0x8100 (TPID) | PCP(3) DEI(1) VID(12) | EtherType (e.g. 0x0800) | payload ... |
 \`\`\`
 - **TPID 0x8100** marks the frame as tagged.
-- **VID** (12 bits): VLAN 1–4094 (0 and 4095 reserved).
-- **PCP**: priority for QoS (voice), **DEI**: drop eligibility.
-Because the tag adds 4 bytes, trunk ports must accept frames of up to 1522 bytes instead of the usual 1518.
+- **VID** (12 bits): the VLAN number, 1–4094 (0 and 4095 are reserved).
+- **PCP**: the priority for QoS (voice), **DEI**: drop eligibility.
+The tag adds 4 bytes to the frame, and that has a consequence: trunk ports must accept frames of up to 1522 bytes instead of the usual 1518.
 
 :::practice
 Q: A normal Ethernet frame can be up to 1518 bytes. How large can a tagged frame on a trunk be, and why?
-A: **1522 bytes**: the 802.1Q tag adds 4 bytes.
+A: **1522 bytes**, because the 802.1Q tag adds 4 bytes.
 Q: Which VLAN numbers can you use for real VLANs, and why not 4095?
-A: **1 to 4094**. The VLAN ID has 12 bits (0–4095), and 0 and 4095 are reserved.
+A: **1 to 4094**. The VLAN ID has 12 bits (0–4095), and both 0 and 4095 are reserved.
 :::
 
 ### What the switch does with each frame (VLAN-aware Linux bridge)
-Follow a frame through the switch in three stages: when it arrives (ingress), when the switch decides where to send it (forwarding), and when it leaves (egress).
-**Ingress** (frame arrives on a port):
-1. Untagged frame → assigned to the port's **PVID**. A port without a PVID drops untagged frames.
-2. Tagged frame → kept in its VLAN **if the port is a member of that VLAN**, otherwise dropped (ingress filtering).
+Let's follow a frame through the switch. There are three stages: when it arrives (ingress), when the switch decides where to send it (forwarding), and when it leaves (egress).
+**Ingress** (the frame arrives on a port):
+1. Untagged frame → it's assigned to the port's **PVID**. A port without a PVID drops untagged frames.
+2. Tagged frame → it's kept in its VLAN **if the port is a member of that VLAN**, and otherwise it's dropped (this is called ingress filtering).
 
-**Forwarding**: the bridge looks up the destination MAC **in the forwarding database of that VLAN** (learned from source MACs, per VLAN). Unknown unicast, broadcast and multicast are **flooded to every port that is a member of the VLAN**, never to other VLANs.
+**Forwarding**: the bridge looks up the destination MAC **in the forwarding database of that VLAN** (it learns these entries from source MACs, separately per VLAN). Unknown unicast, broadcast and multicast frames are **flooded to every port that is a member of the VLAN**, and never to other VLANs. That's what keeps the broadcast domains apart.
 
-**Egress**: the frame leaves **untagged** on ports where the VLAN is marked *untagged* (access ports, the native VLAN of a trunk), **tagged** everywhere else.
+**Egress**: the frame leaves **untagged** on ports where the VLAN is marked *untagged* (access ports, and the native VLAN of a trunk). Everywhere else it leaves **tagged**.
 
 :::practice
-Q: An untagged frame arrives on a port with PVID 20. A tagged frame for VLAN 40 arrives on the same port, which is not a member of VLAN 40. What happens to each?
-A: The untagged frame is placed in **VLAN 20**. The tagged frame is **dropped** by ingress filtering, because the port is not a member of VLAN 40.
+Q: An untagged frame arrives on a port with PVID 20. A tagged frame for VLAN 40 arrives on the same port, which isn't a member of VLAN 40. What happens to each?
+A: The untagged frame is placed in **VLAN 20**. The tagged frame is **dropped** by ingress filtering, because the port isn't a member of VLAN 40.
 Q: A PC in VLAN 10 sends a broadcast. Does a PC in VLAN 20 on the same switch receive it?
 A: **No.** Broadcasts are flooded only to ports that are members of VLAN 10. Reaching VLAN 20 always needs a router.
 :::
@@ -86,35 +89,40 @@ A: **No.** Broadcasts are flooded only to ports that are members of VLAN 10. Rea
 | \`bridge-vids 10 20 30\` | VLANs a port carries tagged (on the bridge: default for ports) |
 | \`bridge-pvid 1\` | VLAN for untagged frames, sent untagged (native VLAN) |
 | \`bridge vlan show\` / \`bridge fdb show\` | runtime membership / learned MAC addresses per VLAN |
-On Cisco IOS the same ideas are \`switchport mode access\` + \`switchport access vlan 10\`, and \`switchport mode trunk\` + \`switchport trunk allowed vlan 30\` + \`switchport trunk native vlan 1\`.
+If you work on Cisco IOS, you'll find the same ideas under different names: \`switchport mode access\` + \`switchport access vlan 10\` for an access port, and \`switchport mode trunk\` + \`switchport trunk allowed vlan 30\` + \`switchport trunk native vlan 1\` for a trunk.
 
 :::practice
 Q: A switch port is configured with \`bridge-vids 20 30\` and \`bridge-pvid 1\`. Describe what travels over it.
-A: It is a **trunk**: VLANs 20 and 30 travel **tagged**, and VLAN 1 travels untagged (the native VLAN).
-Q: Which command shows the VLANs that each switch port is a member of right now, and which shows the MAC addresses learned per VLAN?
-A: \`bridge vlan show\` for membership; \`bridge fdb show\` for the learned MAC addresses.
+A: It's a **trunk**: VLANs 20 and 30 travel **tagged**, and VLAN 1 travels untagged (it's the native VLAN).
+Q: Which command shows the VLANs that each switch port is a member of right now, and which one shows the MAC addresses learned per VLAN?
+A: \`bridge vlan show\` shows the membership, and \`bridge fdb show\` shows the learned MAC addresses.
 :::
 
 ### Hosts on trunks: VLAN sub-interfaces
-A Linux host connected to a trunk (a router or a hypervisor) receives tagged frames on its physical network card, and hands each VLAN to its own virtual interface, a **sub-interface**. To the rest of the system, each sub-interface looks like a separate network card in that VLAN. For example, \`eth3.30\` = VLAN 30 on eth3 (\`ip link add link eth3 name eth3.30 type vlan id 30\`, or an \`iface eth3.30\` stanza; Debian derives the VLAN ID from the name). Untagged frames on the trunk go to eth3 itself.
+A switch isn't the only thing that can sit on a trunk. A Linux host connected to a trunk (a router or a hypervisor) receives tagged frames on its physical network card, and it hands each VLAN to its own virtual interface, called a **sub-interface**. To the rest of the system, each sub-interface looks like a separate network card in that VLAN.
+
+For example, \`eth3.30\` means VLAN 30 on eth3. You create it with \`ip link add link eth3 name eth3.30 type vlan id 30\`, or with an \`iface eth3.30\` stanza (Debian derives the VLAN ID from the name). Untagged frames on the trunk go to eth3 itself.
 
 :::practice
 Q: A hypervisor has a trunk on eth1. What does an interface named \`eth1.50\` handle?
-A: Frames tagged with **VLAN 50** on eth1: the sub-interface removes the tag on the way in and adds it on the way out, so it behaves like a separate network card in VLAN 50.
+A: Frames tagged with **VLAN 50** on eth1. The sub-interface removes the tag on the way in and adds it on the way out, so it behaves like a separate network card in VLAN 50.
 Q: Where do **untagged** frames that arrive on that trunk go?
 A: To **eth1** itself, not to any sub-interface.
 :::
 
 ### Router-on-a-stick
-rtr01 has one sub-interface per VLAN on the trunk, each with an address that serves as that VLAN's **default gateway** (10.0.30.1 on eth3.30). Here is the path of a packet from dev01 (VLAN 30) to srv01 (VLAN 20): dev01 → switch (untagged in, tagged 30 out on swp7) → rtr01 eth3.30 → routing decision, TTL−1, forward filter → eth1 (VLAN 20) → srv01. Between VLANs the rules of routing apply: different subnets, gateways, firewall.
+rtr01 has one sub-interface per VLAN on the trunk. Each sub-interface has an address, and that address serves as the VLAN's **default gateway** (10.0.30.1 on eth3.30).
+
+Here's the path of a packet from dev01 (VLAN 30) to srv01 (VLAN 20): dev01 → switch (untagged in, tagged 30 out on swp7) → rtr01 eth3.30 → routing decision, TTL−1, forward filter → eth1 (VLAN 20) → srv01.
+
+What should you take from that path? Between VLANs the rules of routing apply: different subnets, gateways, firewall.
 
 :::practice
-Q: A router has sub-interfaces eth3.10 (10.0.10.1/24) and eth3.20 (10.0.20.1/24) on one trunk. What default gateway should hosts in VLAN 20 use?
+Q: A router has sub-interfaces eth3.10 (10.0.10.1/24) and eth3.20 (10.0.20.1/24) on one trunk. Which default gateway should hosts in VLAN 20 use?
 A: **10.0.20.1**, the router's address on that VLAN's sub-interface.
-Q: A packet from VLAN 10 to VLAN 20 crosses the trunk twice. Why is it still routed, not just switched?
-A: The two VLANs are different subnets, so the host sends the packet to its gateway; the router lowers the TTL, applies its forward filter and sends it back out on the other sub-interface. The trunk is just the cable both VLANs share.
+Q: A packet from VLAN 10 to VLAN 20 crosses the trunk twice. Why is it still routed and not only switched?
+A: The two VLANs are different subnets, so the host sends the packet to its gateway. The router lowers the TTL, applies its forward filter and sends the packet back out on the other sub-interface. The trunk is only the cable both VLANs share.
 :::
-
 `,
 
   deployment: [
@@ -155,7 +163,7 @@ A: The two VLANs are different subnets, so the host sends the packet to its gate
   ],
 
   configIntro: `
-The switch configuration decides which broadcast domain every port belongs to: get one port wrong and the computer behind it is effectively on a different network. The VLAN explorer below lets you edit a copy of sw01's port table. It recomputes the broadcast domains with the simulator's own layer-2 code and shows the ifupdown2 stanza you would write for each port.
+The switch configuration decides which broadcast domain every port belongs to. If you get one port wrong, the computer behind it is effectively on a different network. The VLAN explorer below lets you edit a copy of sw01's port table. It recomputes the broadcast domains with the simulator's own layer-2 code, and it shows you the ifupdown2 stanza you would write for each port.
 `,
 
 
@@ -188,22 +196,23 @@ The switch configuration decides which broadcast domain every port belongs to: g
 
   troubleshootingIntro: `
 ### Check layer 2 first, then routing
-A VLAN problem usually looks like this: the cable is plugged in, the link is up, the computer has the right address, and yet nothing works. That is because the computer is effectively on the wrong network. So check layer 2 (which VLAN is this port really in?) before you look at routing.
+A VLAN problem usually looks like this: the cable is plugged in, the link is up, the computer has the right address, and yet nothing works. The reason is that the computer is effectively on the wrong network. So check layer 2 first (which VLAN is this port really in?) before you look at routing.
 
-1. **Is the gateway in my broadcast domain?** Ping the gateway and look at \`ip neigh\`. FAILED means nobody answered the ARP (or, for IPv6, NDP) request: either the VLAN is wrong or the gateway itself is down.
+1. **Is the gateway in my broadcast domain?** Ping the gateway and look at \`ip neigh\`. FAILED means nobody answered the ARP (or, for IPv6, NDP) request. Either the VLAN is wrong or the gateway itself is down.
 2. **Which VLAN is the host really in?** On the switch, \`bridge fdb show\` shows which VLAN the host's MAC address was learned in, and \`bridge vlan show\` shows the port's PVID. Compare both with the network plan.
-3. **Is the VLAN carried towards the router?** Check the trunk port with \`bridge vlan show\` on the switch, and run \`tcpdump -e -n -i eth3\` on the router. \`-e\` prints the Ethernet header, including the VLAN tag. Do tagged frames go out, and does anything come in?
+3. **Is the VLAN carried towards the router?** Check the trunk port with \`bridge vlan show\` on the switch, and run \`tcpdump -e -n -i eth3\` on the router. The \`-e\` option prints the Ethernet header, including the VLAN tag. Do tagged frames go out, and does anything come in?
 4. **Does the router tag with the right VLAN number?** \`ip -d link show\` on the router should say "vlan protocol 802.1Q id 30" for eth3.30.
 5. **Is the fix saved?** Compare \`bridge vlan show\` (what runs now) with /etc/network/interfaces (what is saved). \`ifreload -a\` or a reboot applies the file, so make sure the file is right.
 
 :::practice
-Q: A PC's \`ip neigh\` shows its gateway FAILED. On the switch, \`bridge fdb show\` lists the PC's MAC in VLAN 20, but the plan says VLAN 10. What is the fix?
+Q: A PC's \`ip neigh\` shows its gateway FAILED. On the switch, \`bridge fdb show\` lists the PC's MAC in VLAN 20, but the plan says VLAN 10. What's the fix?
 A: Move the PC's **switch port** to VLAN 10 (bridge-access 10), apply it, and save it in /etc/network/interfaces. The PC's IP configuration is fine.
 Q: Which tcpdump option shows the VLAN tag of each frame on a trunk?
-A: \`-e\` (print the Ethernet header): for example \`tcpdump -e -n -i eth3\`.
+A: \`-e\` (it prints the Ethernet header), for example \`tcpdump -e -n -i eth3\`.
 :::
 
 ### Typical mistakes
+These are the VLAN faults you'll run into most often:
 - **Access port in the wrong VLAN**: the link is up and the host is configured correctly, but nobody answers its ARP request for the gateway. The host may even get an address from another VLAN's DHCP server.
 - **VLAN missing from a trunk** (sometimes called "pruned"): a whole VLAN loses its gateway, while the hosts inside it can still talk to each other.
 - **Native VLAN mismatch**: the two ends of a trunk disagree about which VLAN travels untagged, so traffic leaks into the wrong VLAN or disappears.
@@ -214,23 +223,22 @@ A: \`-e\` (print the Ethernet header): for example \`tcpdump -e -n -i eth3\`.
 Q: All hosts in VLAN 50 can ping each other, but none can reach their gateway. Other VLANs are fine. Which mistake fits?
 A: **VLAN 50 is missing from the trunk** towards the router (or the router's sub-interface uses the wrong VLAN ID).
 Q: You fixed a port's VLAN with \`bridge vlan add\`. What happens at the next reboot if you did nothing else?
-A: The fix is **lost**: only /etc/network/interfaces survives a reboot.
+A: The fix is **lost**, because only /etc/network/interfaces survives a reboot.
 :::
 
 ### Keeping VLANs secure
-VLANs separate broadcast domains. They are not a firewall on their own. Good practice:
+VLANs separate broadcast domains. They aren't a firewall on their own, so you still have to set them up with care. Here's the good practice to follow:
 - **Allow only the VLANs that are needed on each trunk.** A trunk that carries every VLAN lets a mistake (or an attacker) on one switch reach all of them.
 - **Make end-user ports access ports, never trunks.** A trunk on a desk port lets the connected device send into any VLAN by tagging its frames. "Every port a trunk, so moves need no reconfiguration" is convenient and unsafe.
-- **Use an unused VLAN as the native VLAN, or tag every VLAN on trunks.** Untagged traffic on a trunk belongs to the native VLAN; if that is VLAN 1 and also used by hosts, a "double-tagged" frame can hop into another VLAN.
-- **Filter traffic between VLANs where it is routed** (on the router or firewall). Routing is what connects VLANs, so that is where the policy belongs.
+- **Use an unused VLAN as the native VLAN, or tag every VLAN on trunks.** Untagged traffic on a trunk belongs to the native VLAN. If that's VLAN 1 and hosts also use it, a "double-tagged" frame can hop into another VLAN.
+- **Filter traffic between VLANs where it is routed** (on the router or firewall). Routing is what connects VLANs, so that's where the policy belongs.
 
 :::practice
-Q: Why is putting every switch port into trunk mode, so that desk moves need no reconfiguration, a security problem?
-A: A device on a trunk port can **tag its own frames** and send into any VLAN the trunk carries, bypassing the router's filtering.
+Q: Why is it a security problem to put every switch port into trunk mode so that desk moves need no reconfiguration?
+A: A device on a trunk port can **tag its own frames** and send into any VLAN the trunk carries, which bypasses the router's filtering.
 Q: Where should the rules that control traffic between the server VLAN and the office VLAN live?
 A: On the **router or firewall** that routes between them.
 :::
-
 `,
 
   errorMap: [
