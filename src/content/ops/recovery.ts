@@ -192,7 +192,7 @@ export const RECOVERY_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Safe infrastructure recovery',
   level: 'intermediate',
-  summary: 'How to change and repair live systems without making things worse: back up, record, validate, keep a way back in, apply the smallest change, verify from the client, roll back when needed, and tell a workaround from a fix.',
+  summary: 'How you change and repair live systems without making things worse: you back up, record, validate, keep a way back in, apply the smallest change, verify from the client, roll back when you need to, and learn to tell a workaround from a fix.',
   concepts: ['ops.recovery', 'fw.persistence', 'svc.systemd', 'logs.journal', 'net.ops', 'fw.stateful'],
   mode: 'simulated',
   guide: RECOVERY_GUIDE,
@@ -200,68 +200,69 @@ export const RECOVERY_LESSON: Lesson = {
 
   what: `
 
-The most common cause of an outage is a change, and the most common cause of a *long* outage is a change made without a way back.
+The most common cause of an outage is a change. And the most common cause of a *long* outage is a change that someone made without leaving themselves a way back.
 
 ### Why restarting sometimes helps, and sometimes does not
-A restart clears a service's **runtime state**: memory, open connections, caches, a process that hung. It fixes problems that live only there: a stuck process, a leaked resource, or a configuration change that was saved but never loaded.
+What does a restart actually do? It clears a service's **runtime state**: its memory, its open connections, its caches, a process that hung. So it fixes the problems that live only there: a stuck process, a leaked resource, or a configuration change that was saved but never loaded.
 
-It does **not** fix the **saved state**: a wrong setting in a configuration file, a missing dependency, a full disk, a port already used by another program, a firewall rule or a wrong DNS record. The service fails again straight away or later, and the restart can hide the evidence (open connections, the last error) and cut off users who were working fine.
+What it does **not** fix is the **saved state**: a wrong setting in a configuration file, a missing dependency, a full disk, a port already used by another program, a firewall rule or a wrong DNS record. In those cases the service fails again, either straight away or later. The restart also has a cost: it can hide the evidence (open connections, the last error) and cut off users who were working fine.
 
-Before restarting, ask: "Do I know what is wrong, and does it live in memory or on disk?" If not, look first (status, logs, the configuration checker), then restart only the one component that needs it.
+So before you restart, ask yourself: "Do I know what is wrong, and does it live in memory or on disk?" If you can't answer that, look first (status, logs, the configuration checker), and then restart only the one component that needs it.
 
 :::practice
 Q: A service fails to start because another program already uses its port. Will restarting the service help?
-A: **No.** The cause (the other program holding the port) lives outside the service's runtime state, so it fails again straight away. Find what holds the port with \`ss -tlnp\`.
+A: **No.** The cause (the other program holding the port) lives outside the service's runtime state, so the service fails again straight away. Use \`ss -tlnp\` to find what holds the port.
 Q: An edited configuration file was saved yesterday but the service still behaves the old way. Can a reload or restart be the right fix here?
-A: **Yes**, this is a problem in runtime state: the saved change was never **loaded**. Validate the file first, then reload.
+A: **Yes.** This one is a problem in runtime state: the saved change was never **loaded**. Validate the file first, then reload.
 :::
 
 ### The habits, in one list
-- **Back up** each file or setting before you change it, with a timestamp in the name or in version control.
-- **Record the original effective state** (\`sshd -T\`, \`nft list ruleset\`, \`ip -d addr\`, \`systemctl show\`, \`Get-NetIPConfiguration\`).
-- **Validate syntax** before loading (\`sshd -t\`, \`nginx -t\`, \`nft -c -f\`, \`named-checkconf\`, \`visudo -c\`, \`docker compose config\`).
-- **Test before you depend on it**: a second session, a staging system, \`netplan try\`.
-- **Keep alternative administrative access**: console, IPMI/iLO/iDRAC, hypervisor console, the existing SSH session, pfSense's anti-lockout rule.
-- **Restart only the affected component**, and prefer reload to restart; never reboot as a fix.
-- **Know the dependencies** before restarting something (\`systemctl list-dependencies --reverse\`, Windows \`DependOnService\`).
-- **Avoid unnecessary downtime**: maintenance windows, draining, rolling changes.
-- **Roll back** failed changes quickly, ideally automatically.
-- **Verify from the client's point of view**, now and after a reboot.
+Here are the habits that keep a change from turning into a long outage:
+- **Back up** each file or setting before you change it. Put a timestamp in the name, or keep it in version control.
+- **Record the original effective state** before you touch anything (\`sshd -T\`, \`nft list ruleset\`, \`ip -d addr\`, \`systemctl show\`, \`Get-NetIPConfiguration\`).
+- **Validate syntax** before you load a configuration (\`sshd -t\`, \`nginx -t\`, \`nft -c -f\`, \`named-checkconf\`, \`visudo -c\`, \`docker compose config\`).
+- **Test before you depend on it**: use a second session, a staging system, or \`netplan try\`.
+- **Keep alternative administrative access**: a console, IPMI/iLO/iDRAC, the hypervisor console, the existing SSH session, or pfSense's anti-lockout rule.
+- **Restart only the affected component**, and prefer reload to restart. Never reboot as a fix.
+- **Know the dependencies** before you restart something (\`systemctl list-dependencies --reverse\`, Windows \`DependOnService\`).
+- **Avoid unnecessary downtime**: use maintenance windows, draining and rolling changes.
+- **Roll back** failed changes quickly, and automatically if you can.
+- **Verify from the client's point of view**, both now and after a reboot.
 - **Document** the incident and its remediation.
 
-> Practice tickets: \`ssh-monday-reboot\`, \`ssh-config-typo\`, \`ssh-port-moved\`, \`fw-no-established\`, \`case-no-internet\` and \`case-dns-outage\`, each caused by a change made without one of these habits. Simulated: Debian 12 hosts. Windows, pfSense and Docker steps are representative of the named real versions.
+> Practice tickets: \`ssh-monday-reboot\`, \`ssh-config-typo\`, \`ssh-port-moved\`, \`fw-no-established\`, \`case-no-internet\` and \`case-dns-outage\`. Each one was caused by a change made without one of these habits. Simulated: Debian 12 hosts. The Windows, pfSense and Docker steps are representative of the named real versions.
 
 :::practice
 Q: Which habit protects you if a firewall change cuts off your SSH session?
-A: **Keep alternative administrative access** (console, iLO, hypervisor) and roll back quickly, ideally automatically.
+A: **Keep alternative administrative access** (console, iLO, hypervisor), so you can still get in, and roll back quickly, ideally automatically.
 Q: A change passed all tests today. Which habit catches the problem that only appears next week after patching?
-A: **Verify from the client's point of view after a reboot**: it proves the persistent configuration is correct, not just the runtime state.
+A: **Verify from the client's point of view after a reboot**. That proves the persistent configuration is correct, and not only the runtime state.
 :::
 `,
 
   internals: `
 ### A safe change, step by step
-The habits listed in the overview fit together in a fixed order. Example: changing sshd's configuration on a remote server you reach over SSH.
+The habits listed in the overview aren't a loose collection: they fit together in a fixed order. Let's walk through an example. You're changing sshd's configuration on a remote server that you reach over SSH.
 1. **Record the effective state** (\`sshd -T > /root/sshd-before.txt\`), so you can compare later.
 2. **Back up the file** with a timestamp (\`cp -a /etc/ssh/sshd_config /root/sshd_config.2026-10-21-0930\`).
 3. **Edit** the file.
-4. **Validate** it without applying it (\`sshd -t\`). Fix any error before going on.
-5. **Arm an automatic rollback** *before* the risky step, so a lock-out undoes itself: \`systemd-run --on-active=5min sh -c 'cp /root/sshd_config.2026-10-21-0930 /etc/ssh/sshd_config && systemctl reload ssh'\`.
+4. **Validate** it without applying it (\`sshd -t\`). If it reports an error, fix that before you go on.
+5. **Arm an automatic rollback** *before* the risky step, so that a lock-out undoes itself: \`systemd-run --on-active=5min sh -c 'cp /root/sshd_config.2026-10-21-0930 /etc/ssh/sshd_config && systemctl reload ssh'\`.
 6. **Apply** the change in the gentlest way (\`systemctl reload ssh\`, not restart).
-7. **Test with a new connection** from a client, keeping your current session open. Your open session proves nothing: it was set up under the old rules.
-8. **Cancel the rollback** (\`systemctl stop run-r….timer\`) and **document** the change. Cancel only now: cancelling earlier removes your safety net, and forgetting to cancel undoes your good change.
+7. **Test with a new connection** from a client, and keep your current session open while you do. Your open session proves nothing, because it was set up under the old rules.
+8. **Cancel the rollback** (\`systemctl stop run-r….timer\`) and **document** the change. Why cancel only now? Cancelling earlier removes your safety net, and forgetting to cancel undoes your good change.
 
-The same eight steps apply to a firewall (\`nft list ruleset\`, \`nft -c -f\`, \`systemctl reload nftables\`), a web server (\`nginx -T\`, \`nginx -t\`) or a network change, where \`netplan try\` combines steps 5 and 6: it applies the change and reverts it automatically unless you confirm in time. Testing from a new connection before you confirm, and documenting the change, are still up to you.
+The same eight steps apply to a firewall (\`nft list ruleset\`, \`nft -c -f\`, \`systemctl reload nftables\`), a web server (\`nginx -T\`, \`nginx -t\`) or a network change. For a network change, \`netplan try\` combines steps 5 and 6: it applies the change and reverts it automatically unless you confirm in time. Testing from a new connection before you confirm, and documenting the change, are still up to you.
 
 :::practice
 Q: You are about to change nginx's configuration on a remote web server. Which command validates the new file without applying it, and which applies it most gently?
-A: Validate with \`nginx -t\`; apply with \`systemctl reload nginx\` (not restart).
+A: You validate with \`nginx -t\`, and you apply with \`systemctl reload nginx\` (not restart).
 Q: You armed a 5-minute rollback, applied the change and tested successfully from a new connection, then went for coffee without cancelling it. What happens?
-A: The rollback runs and **undoes your good change**. Cancel it as soon as the new connection works (\`systemctl list-timers\` shows pending ones).
+A: The rollback runs and **undoes your good change**. Cancel it as soon as the new connection works (\`systemctl list-timers\` shows you the pending ones).
 :::
 
 ### Runtime state versus persistent state
-Every system has two copies of its configuration: the **files on disk** and the **state loaded in memory**. They agree only when someone has loaded the files and nobody has changed the running state since.
+Every system has two copies of its configuration: the **files on disk** and the **state loaded in memory**. Do they always agree? No. They agree only when someone has loaded the files and nobody has changed the running state since. This table shows what each kind of change does:
 
 | Change | Takes effect now? | Survives reboot? |
 |---|---|---|
@@ -275,77 +276,82 @@ Every system has two copies of its configuration: the **files on disk** and the 
 | \`firewall-cmd --add-service=https\` | yes | **no** (needs \`--permanent\`/\`--runtime-to-permanent\`) |
 | Windows \`route add\` without \`-p\` | yes | **no** |
 
-A reboot rebuilds everything from the files. That is why a runtime-only "fix" is a **workaround with a timer**, and why the only proof that a fix is permanent is a client-side test **after** a reboot.
+A reboot rebuilds everything from the files. That's why a runtime-only "fix" is a **workaround with a timer**: it lasts until the next reboot. And it's why the only proof that a fix is permanent is a client-side test **after** a reboot.
 
 :::practice
 Q: Which of these survive a reboot: \`ip route add default via 10.0.10.1\`, an edit of /etc/sysctl.d/99-router.conf, \`systemctl enable nginx\`?
-A: The **sysctl.d file** and **systemctl enable**. The \`ip route add\` lives only in the kernel and is lost.
+A: The **sysctl.d file** and **systemctl enable** survive. The \`ip route add\` lives only in the kernel, so it is lost.
 Q: How do you prove that a fix is permanent?
-A: Reboot (in a maintenance window) and test **from a client** afterwards. Only a reboot rebuilds everything from the files.
+A: You reboot (in a maintenance window) and test **from a client** afterwards. Only a reboot rebuilds everything from the files.
 :::
 
 ### Workaround versus permanent fix
-- A **workaround** restores service without removing the cause: restarting a leaking daemon, deleting logs on a full disk, adding a rule by hand, pointing a client at another DNS server. Workarounds are legitimate (users need service *now*) but must be **recorded as workarounds**, with a follow-up for the real fix, and undone if they do not help.
-- A **permanent fix** removes the cause in the persistent configuration and is verified to survive a restart.
+Both of these make the symptom go away, so it's worth being clear about the difference:
+- A **workaround** restores service without removing the cause. Examples: restarting a leaking daemon, deleting logs on a full disk, adding a rule by hand, pointing a client at another DNS server. Workarounds are legitimate, because users need service *now*. But they must be **recorded as workarounds**, with a follow-up for the real fix, and undone if they do not help.
+- A **permanent fix** removes the cause in the persistent configuration, and you verify that it survives a restart.
 
-Lab examples:
-- **ssh-monday-reboot**: last Wednesday an admin re-allowed SSH with \`nft add rule\` after rewriting \`/etc/nftables.conf\` without the SSH rule. That was a workaround; it vanished at the weekend reboot, together with a unit someone had disabled. The fix: add the rule to the file, reload, \`systemctl enable --now ssh\`, reboot-test.
-- **case-no-internet**: while investigating, someone changed srv01's DNS to 8.8.8.8 "in case it was DNS". It did not help (the cause was NAT on rtr01), and it **added a second fault**: 8.8.8.8 does not know \`corp.lab\` and was unreachable for the same reason. The fix includes undoing the workaround.
-- **fw-no-established**: the tempting workaround \`udp sport 53 accept\` would make DNS work and open the server to any packet with source port 53. The fix is restoring \`ct state established,related accept\`.
+Here are three examples from the lab:
+- **ssh-monday-reboot**: last Wednesday an admin rewrote \`/etc/nftables.conf\` without the SSH rule, and afterwards re-allowed SSH with \`nft add rule\`. That was a workaround. It vanished at the weekend reboot, together with a unit someone had disabled. The fix: add the rule to the file, reload, \`systemctl enable --now ssh\`, reboot-test.
+- **case-no-internet**: while investigating, someone changed srv01's DNS to 8.8.8.8 "in case it was DNS". It did not help, because the cause was NAT on rtr01. And it **added a second fault**: 8.8.8.8 does not know \`corp.lab\`, and it was unreachable for the same reason. So the fix includes undoing the workaround.
+- **fw-no-established**: the tempting workaround is \`udp sport 53 accept\`. It would make DNS work, and it would also open the server to any packet with source port 53. The fix is restoring \`ct state established,related accept\`.
 
 :::practice
 Q: A disk is full and an admin deleted old logs to get the service back. Workaround or fix? What else must happen?
-A: A **workaround**: the cause (logs growing without rotation, or a missing size limit) is still there. Record it as a workaround and follow up with the permanent fix.
+A: It's a **workaround**: the cause (logs growing without rotation, or a missing size limit) is still there. Record it as a workaround and follow up with the permanent fix.
 Q: During an incident someone set a temporary DNS server on a client "to try". The real cause turned out to be elsewhere. What happens to the temporary change?
-A: It must be **undone** (and both the change and its removal recorded). Experiments that did not help can add new faults.
+A: It must be **undone**, and both the change and its removal must be recorded. Experiments that did not help can add new faults.
 :::
 
 ### Why a restart can "fix" things without fixing them
-A restart resets **runtime state**. If the fault lives in runtime state, the symptom goes away, and comes back when the state builds up again:
-- **Memory leak**: the process grows until it is killed or swaps; a restart frees the memory and the clock starts again.
-- **Disk full**: a daemon holds a deleted (but still open) log file; restarting it closes the file and the space reappears, until the log fills it again. \`lsof +L1\` shows such files. The permanent fix is log rotation that tells the daemon to **reopen** its log files after rotating them (logrotate's \`postrotate\` step, for nginx \`nginx -s reopen\`), plus monitoring of disk usage, so the restart is never needed.
-- **DHCP**: renewing a lease on one client works while the pool is exhausted for new clients.
-- **Runtime-only configuration**: a restart (or reboot) can also *remove* a working runtime change, which is the opposite surprise.
-- **Flapping**: \`Restart=on-failure\` (Linux) or service recovery actions (Windows) restart a crashing service automatically. Users notice only short outages until the start limit is hit: "Start request repeated too quickly". Then find out **why** it dies instead of restarting it again. \`status=9/KILL\` means the process was killed with SIGKILL; when nobody did that by hand, it is usually the kernel's OOM killer ending a process that used too much memory (\`journalctl -k | grep -i oom\`). \`systemctl show app -p NRestarts\` shows how often systemd restarted it.
-- **Cleared caches and connections**: a restart drops stuck connections, cached negative DNS answers, or a deadlock, without explaining why they happened.
+A restart resets **runtime state**. So if the fault lives in runtime state, the symptom goes away after the restart, and then it comes back when the state builds up again. Here's how that plays out in different cases:
+- **Memory leak**: the process grows until it is killed or swaps. A restart frees the memory, and the clock starts again.
+- **Disk full**: a daemon holds a deleted (but still open) log file. Restarting it closes the file and the space reappears, until the log fills it again. \`lsof +L1\` shows you such files. The permanent fix is log rotation that tells the daemon to **reopen** its log files after rotating them (logrotate's \`postrotate\` step, for nginx \`nginx -s reopen\`), plus monitoring of disk usage. With those in place, the restart is never needed.
+- **DHCP**: renewing a lease on one client works, while the pool is exhausted for new clients.
+- **Runtime-only configuration**: a restart (or reboot) can also *remove* a working runtime change. That's the opposite surprise.
+- **Flapping**: \`Restart=on-failure\` (Linux) or service recovery actions (Windows) restart a crashing service automatically. Users notice only short outages, until the start limit is hit: "Start request repeated too quickly". At that point, find out **why** it dies instead of restarting it again. \`status=9/KILL\` means the process was killed with SIGKILL. When nobody did that by hand, it is usually the kernel's OOM killer ending a process that used too much memory (\`journalctl -k | grep -i oom\`). \`systemctl show app -p NRestarts\` shows how often systemd restarted it.
+- **Cleared caches and connections**: a restart drops stuck connections, cached negative DNS answers, or a deadlock, but it does not explain why they happened.
 
-If a restart "fixes" something, ask *what state did the restart reset?* That state, and why it went bad, is the cause.
+So if a restart "fixes" something, ask yourself: *what state did the restart reset?* That state, and why it went bad, is the cause.
 
 :::practice
 Q: An application gets slow every 3 days and a restart makes it fast again. What kind of cause does that point to?
-A: Something in **runtime state** that builds up: typically a memory leak, a growing cache, or leaked connections. Measure memory over time to find it.
+A: It points to something in **runtime state** that builds up: typically a memory leak, a growing cache, or leaked connections. Measure memory over time to find it.
 Q: \`df\` says the disk is full but \`du\` cannot find the files. Which command finds space held by deleted but still open files?
 A: \`lsof +L1\`: it lists open files whose link count is 0 (deleted).
 :::
 
 ### Why reload is safer than restart
-On Debian, \`systemctl reload ssh\` runs \`sshd -t\` first and only then signals the daemon; if validation fails, systemd reports "Reload failed" and the **old daemon keeps running**. \`systemctl restart ssh\` stops the old daemon first, so an invalid configuration leaves nothing listening (the \`ssh-config-typo\` ticket). nftables reloads with \`nft -f\`, which applies the whole file in **one transaction**: a syntax error changes nothing.
+The difference shows when the new configuration is broken. On Debian, \`systemctl reload ssh\` runs \`sshd -t\` first and only then signals the daemon. If validation fails, systemd reports "Reload failed" and the **old daemon keeps running**. \`systemctl restart ssh\` works the other way round: it stops the old daemon first, so an invalid configuration leaves nothing listening (that's the \`ssh-config-typo\` ticket).
+
+nftables protects you in a similar way. It reloads with \`nft -f\`, which applies the whole file in **one transaction**, so a syntax error changes nothing.
 
 :::practice
 Q: You introduced a typo in sshd_config and ran \`systemctl reload ssh\`. Is SSH still available to new connections?
-A: **Yes.** The reload runs \`sshd -t\` first, fails, and the **old daemon keeps running** with the old configuration. (A restart would have left nothing listening.) Fix the file now, before the next restart or reboot.
+A: **Yes.** The reload runs \`sshd -t\` first, that check fails, and the **old daemon keeps running** with the old configuration. (A restart would have left nothing listening.) Fix the file now, before the next restart or reboot.
 Q: Why can a syntax error in /etc/nftables.conf not leave a half-loaded firewall after \`systemctl reload nftables\`?
-A: \`nft -f\` applies the whole file in **one transaction**: either everything loads or nothing changes.
+A: Because \`nft -f\` applies the whole file in **one transaction**: either everything loads or nothing changes.
 :::
 
 ### Existing connections lie
-After a firewall change, your open SSH session still works because its packets match \`ct state established\`. That proves nothing about new connections. Always test with a **new** session from a client before closing the old one, and arm an automatic rollback in case the new session fails.
+After a firewall change, your open SSH session still works. Why? Because its packets match \`ct state established\`. That proves nothing about new connections. So always test with a **new** session from a client before you close the old one, and arm an automatic rollback in case the new session fails.
 
 :::practice
 Q: After adding a firewall rule over SSH, your session still works. Have you proved that new SSH connections are allowed?
 A: **No.** Your session matches \`ct state established\`. Only a **new** connection from a client tests the new rules.
 Q: What should be in place before you close your old session after such a change?
-A: A successful test with a new session, and an armed **automatic rollback** in case it had failed.
+A: Two things: a successful test with a new session, and an armed **automatic rollback** in case that test had failed.
 :::
 
 ### Dependencies decide the blast radius
-Stopping or restarting a unit affects everything that depends on it. \`systemctl list-dependencies --reverse <unit>\` lists the units that would be affected; on Windows, \`Get-Service <name> -DependentServices\` (the registry value \`DependOnService\` of each dependent points back to it). Shared infrastructure (DNS, DHCP, authentication, the default gateway) is a dependency of almost everything, which is why one bad change on ns1 looked like "everything is broken" in \`case-dns-outage\`.
+When you stop or restart a unit, you affect everything that depends on it. \`systemctl list-dependencies --reverse <unit>\` lists the units that would be affected. On Windows, use \`Get-Service <name> -DependentServices\` (the registry value \`DependOnService\` of each dependent points back to it).
+
+Shared infrastructure (DNS, DHCP, authentication, the default gateway) is a dependency of almost everything. That's why one bad change on ns1 looked like "everything is broken" in \`case-dns-outage\`.
 
 :::practice
 Q: Before restarting the DNS server on ns1, how do you see which local units depend on named?
 A: \`systemctl list-dependencies --reverse named\` (on Windows: \`Get-Service NAME -DependentServices\`).
 Q: Why do changes to DNS, DHCP or the default gateway look like "everything is broken"?
-A: They are dependencies of almost every other service, so one fault there makes many unrelated services fail at once.
+A: Because they are dependencies of almost every other service. One fault there makes many unrelated services fail at once.
 :::
 
 `,
@@ -429,7 +435,7 @@ A: They are dependencies of almost every other service, so one fault there makes
   ],
 
   configIntro: `
-The settings below are not one service's directives: they are the knobs that decide how a system behaves when something goes wrong, and whether your recovery tools work when you need them. Check them **before** an incident.
+The settings below aren't the directives of one service. Think of them as the knobs that decide how a system behaves when something goes wrong, and whether your recovery tools work when you need them. That's why you check them **before** an incident.
 `,
 
   configFiles: [
@@ -479,33 +485,35 @@ The settings below are not one service's directives: they are the knobs that dec
 
   troubleshootingIntro: `
 ### Recovery has an order
-1. **Stabilise and scope.** What is broken, for whom, since when? Test from a client. Write down the time.
-2. **Look at the most recent change first.** Change records, \`journalctl\`, \`git -C /etc log\`, pfSense Config History, \`Get-WinEvent\` for event 7040 (service start type changed).
-3. **Prefer the action with the smallest impact** that could work: reload, then restart one component, then a dependency; a reboot is not a diagnostic step.
+During an incident, the order you do things in matters. Work through these steps:
+1. **Stabilise and scope.** What is broken, for whom, and since when? Test from a client, and write down the time.
+2. **Look at the most recent change first.** You'll find it in change records, \`journalctl\`, \`git -C /etc log\`, pfSense Config History, or \`Get-WinEvent\` for event 7040 (service start type changed).
+3. **Prefer the action with the smallest impact** that could work: a reload first, then a restart of one component, then a dependency. A reboot is not a diagnostic step.
 4. **Time-box fixing forward.** If the cause is not clear within the agreed time, roll back to the backup and investigate the failed change offline.
-5. **Undo your own experiments** that did not help. Every change made during an incident goes in the timeline.
-6. **Verify from the client, then after a reboot**, then cancel any pending rollback.
+5. **Undo your own experiments** that did not help. Every change you make during an incident goes in the timeline.
+6. **Verify from the client, then after a reboot**, and then cancel any pending rollback.
 7. **Document**: the incident record is how the next person avoids repeating it.
 
 :::practice
 Q: A web service broke 20 minutes ago. The change log shows a firewall change 25 minutes ago. Where do you look first, and why?
-A: At the **most recent change**, the firewall change: recent changes are the most likely cause, so check it before anything else.
+A: You look at the **most recent change**, the firewall change. Recent changes are the most likely cause, so check it before anything else.
 Q: After 30 minutes of trying to fix a failed upgrade forward, the cause is still unclear and users are waiting. What does the method say?
-A: **Roll back** to the backup (the agreed time box is over) and investigate the failed change offline.
+A: **Roll back** to the backup, because the agreed time box is over, and investigate the failed change offline.
 :::
 
 ### Incident record template
-- **Summary**: one sentence (what failed, for how long, for whom).
-- **Timeline** (with times): change made, first symptom, detection (monitoring or user?), each diagnostic step and change, workaround, recovery, permanent fix.
-- **Impact**: which users and services, how long, data loss yes/no.
+An incident record uses the same headings every time. Here's what goes under each one:
+- **Summary**: one sentence that says what failed, for how long, and for whom.
+- **Timeline** (with times): the change made, the first symptom, detection (was it monitoring or a user?), each diagnostic step and change, the workaround, the recovery and the permanent fix.
+- **Impact**: which users and services were affected, for how long, and whether data was lost (yes/no).
 - **Detection**: how we found out, and how we could have found out sooner.
 - **Root cause**: the technical cause (e.g. "SSH rule added at runtime only, lost at reboot").
-- **Contributing factors**: why it was possible (no reboot test, no review, unit disabled in an experiment, missing monitoring).
+- **Contributing factors**: why it was possible (no reboot test, no review, a unit disabled in an experiment, missing monitoring).
 - **Workaround**: what restored service temporarily, and whether it is still in place.
-- **Permanent fix**: the change to the persistent configuration and how it was verified.
-- **Follow-ups**: actions with owners and dates (add monitoring, add reboot test to the change template, remove the workaround).
+- **Permanent fix**: the change to the persistent configuration, and how it was verified.
+- **Follow-ups**: actions with owners and dates (add monitoring, add a reboot test to the change template, remove the workaround).
 
-Keep it blameless: the question is which safeguard was missing, not who typed the command.
+Keep it blameless. The question to answer is which safeguard was missing, not who typed the command.
 
 :::practice
 Q: Under which heading does "Monitoring did not alert; a user reported it after 40 minutes" belong?

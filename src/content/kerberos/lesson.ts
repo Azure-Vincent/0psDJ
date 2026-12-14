@@ -6,48 +6,49 @@ export const KERBEROS_LESSON: Lesson = {
   moduleId: 'C',
   title: 'Kerberos and DNS service records',
   level: 'intermediate',
-  summary: 'How Kerberos single sign-on works on Linux with MIT krb5: realms and principals, the KDC found through DNS SRV records, the AS and TGS exchanges, pre-authentication, tickets and keytabs, clock skew, and Kerberos logins over SSH (GSSAPI). The same protocol is the core of Active Directory logons.',
+  summary: `How Kerberos single sign-on works on Linux with MIT krb5. We cover realms and principals, how the KDC is found through DNS SRV records, the AS and TGS exchanges, pre-authentication, tickets and keytabs, clock skew, and Kerberos logins over SSH (GSSAPI). The same protocol is the core of Active Directory logons, so what you learn here carries over.`,
   concepts: ['ad.kerberos', 'ad.dns', 'dns.zone', 'ssh.userauth'],
   mode: 'simulated',
 
   what: `
-**Kerberos** proves who you are to network services without sending your password to each of them, through a trusted third party, the **KDC** (Key Distribution Center). You prove your password to the KDC **once** and get a **ticket-granting ticket (TGT)**; for each service you then get a **service ticket** without authenticating again. That is **single sign-on**: your password never crosses the network, and the servers you use never see it.
+**Kerberos** lets you prove who you are to network services without sending your password to each of them. It does that through a trusted third party, the **KDC** (Key Distribution Center). You prove your password to the KDC **once** and get a **ticket-granting ticket (TGT)**. After that, for each service you want to use, you get a **service ticket** without authenticating again. That is **single sign-on**: your password never crosses the network, and the servers you use never see it.
 
-It is used by every **Active Directory** logon and file share access, FreeIPA/IdM in Linux estates, SSH logins with GSSAPI, web single sign-on (SPNEGO), NFSv4 with sec=krb5, databases and Hadoop.
+Where is it used? In every **Active Directory** logon and file share access, in FreeIPA/IdM in Linux estates, in SSH logins with GSSAPI, in web single sign-on (SPNEGO), in NFSv4 with sec=krb5, and in databases and Hadoop.
 
 ### Names
-- **Realm**: the administrative domain, by convention the DNS domain in capitals: \`CORP.LAB\`. (In AD the realm is the AD domain.)
-- **Principal**: an identity in the realm. Users: \`alice@CORP.LAB\`, admins: \`alice/admin@CORP.LAB\`. Services: \`host/srv01.corp.lab@CORP.LAB\` (SSH and general host services), \`HTTP/www.corp.lab\`, \`nfs/...\`. AD calls service principal names **SPNs**.
-- **KDC**: the server holding every principal's long-term key. MIT: \`krb5kdc\` (Authentication Service + Ticket-Granting Service) and \`kadmind\` (administration). In AD every domain controller is a KDC.
-- **Keytab**: a file with a service's long-term keys (\`/etc/krb5.keytab\`): the service's password.
-- **Credential cache**: where your tickets live (\`/tmp/krb5cc_UID\`); \`klist\` shows it.
+Kerberos has its own vocabulary, and the rest of the lesson relies on these five terms:
+- **Realm**: the administrative domain. By convention it's the DNS domain in capitals: \`CORP.LAB\`. (In AD the realm is the AD domain.)
+- **Principal**: an identity in the realm. Users look like \`alice@CORP.LAB\`, and admins like \`alice/admin@CORP.LAB\`. Services have principals too: \`host/srv01.corp.lab@CORP.LAB\` (SSH and general host services), \`HTTP/www.corp.lab\`, \`nfs/...\`. AD calls service principal names **SPNs**.
+- **KDC**: the server that holds every principal's long-term key. In MIT Kerberos it's \`krb5kdc\` (Authentication Service + Ticket-Granting Service) and \`kadmind\` (administration). In AD every domain controller is a KDC.
+- **Keytab**: a file with a service's long-term keys (\`/etc/krb5.keytab\`). Think of it as the service's password.
+- **Credential cache**: where your tickets live (\`/tmp/krb5cc_UID\`). \`klist\` shows you what's in it.
 
 :::practice
 Q: Which principal would a web service on intranet.example.org in the realm EXAMPLE.ORG use?
 A: \`HTTP/intranet.example.org@EXAMPLE.ORG\`.
-Q: What is a keytab, and why must it be protected like a password?
-A: A file holding a service's **long-term keys**. Anyone who reads it can impersonate that service.
+Q: What is a keytab, and why does it have to be protected like a password?
+A: It's a file holding a service's **long-term keys**. Anyone who reads it can impersonate that service.
 :::
 
 ### Finding the KDC
-Clients either list KDCs in \`/etc/krb5.conf\` or look them up in **DNS SRV records**: \`_kerberos._udp.corp.lab\` → "priority 0, weight 0, port 88, host ns1.corp.lab".
-- The name pattern is \`_service._protocol.domain\`, with the realm in lower case as the domain: realm CORP.LAB → \`_kerberos._udp.corp.lab\` and \`_kerberos._tcp.corp.lab\`; \`_kerberos-adm._tcp\` finds the admin server.
-- Realm names are case-sensitive: \`alice@corp.lab\` is a different (usually non-existent) realm from \`alice@CORP.LAB\`.
-- Active Directory clients find domain controllers the same way (\`_ldap._tcp.dc._msdcs.DOMAIN\`, \`_kerberos._tcp.DOMAIN\`): **broken DNS = broken logons**.
+A client has to know where the KDC is before it can ask for anything. It has two ways to find out: either the KDCs are listed in \`/etc/krb5.conf\`, or the client looks them up in **DNS SRV records**: \`_kerberos._udp.corp.lab\` → "priority 0, weight 0, port 88, host ns1.corp.lab".
+- The name pattern is \`_service._protocol.domain\`, where the domain is the realm in lower case: realm CORP.LAB → \`_kerberos._udp.corp.lab\` and \`_kerberos._tcp.corp.lab\`; \`_kerberos-adm._tcp\` finds the admin server.
+- Realm names are case-sensitive, so \`alice@corp.lab\` is a different (and usually non-existent) realm from \`alice@CORP.LAB\`.
+- Active Directory clients find their domain controllers the same way (\`_ldap._tcp.dc._msdcs.DOMAIN\`, \`_kerberos._tcp.DOMAIN\`). That's why **broken DNS = broken logons**.
 
 :::practice
 Q: krb5.conf for the realm EXAMPLE.ORG lists no KDC. Which DNS names does the library look up?
 A: \`_kerberos._udp.example.org\` and \`_kerberos._tcp.example.org\` (the realm in lower case).
-Q: A DNS change removed the Kerberos SRV records. What does kinit report on clients that do not list a KDC in krb5.conf?
-A: "**Cannot find KDC** for realm …": the client does not know where to send its request.
+Q: A DNS change removed the Kerberos SRV records. What does kinit report on clients that don't list a KDC in krb5.conf?
+A: "**Cannot find KDC** for realm …": the client doesn't know where to send its request.
 :::
 
 ### Why it is a troubleshooting topic
-Kerberos depends on four things that belong to other teams:
+Kerberos rarely breaks by itself. It depends on four things, and they usually belong to other teams:
 - **DNS**, to find the KDC and to build service names ([DNS](#/lesson/transport/what)).
-- **Time**: tickets carry timestamps and 5 minutes of skew is fatal ([time synchronisation](#/lesson/ntp/what)).
+- **Time**: tickets carry timestamps, and 5 minutes of skew is fatal ([time synchronisation](#/lesson/ntp/what)).
 - **The network**: UDP/TCP 88 to the KDC.
-- **Keys** that must match on the KDC and in each server's keytab.
+- **Keys**, which must match on the KDC and in each server's keytab.
 
 :::practice
 Q: Name the four things outside the KDC that Kerberos depends on.
@@ -57,16 +58,17 @@ A: Whoever runs **time synchronisation** (NTP) for that machine: the fix is the 
 :::
 
 ### In the lab
-- corp.lab is the realm **CORP.LAB**. ns1 runs the MIT KDC and kadmind; the corp.lab zone has the SRV records.
-- Every corp.lab machine has \`/etc/krb5.conf\` (no KDC listed: DNS is used) and systemd-timesyncd.
+- corp.lab is the realm **CORP.LAB**. ns1 runs the MIT KDC and kadmind, and the corp.lab zone has the SRV records.
+- Every corp.lab machine has \`/etc/krb5.conf\` (with no KDC listed, so DNS is used) and systemd-timesyncd.
 - srv01 has a keytab for \`host/srv01.corp.lab\`.
-- alice's Kerberos password is \`Corp-Lab-2026\`; the admin principal \`alice/admin\` has \`Corp-Admin-2026\`.
+- alice's Kerberos password is \`Corp-Lab-2026\`, and the admin principal \`alice/admin\` has \`Corp-Admin-2026\`.
 
 > Simulated: krb5.conf and kdc.conf parsing, SRV-based KDC location, AS exchange with encrypted-timestamp pre-authentication, TGS exchange, ticket lifetimes (max_life), 300 s clock skew, kadmind ACLs, keytabs with key version numbers, \`kinit\`/\`klist\`/\`kvno\`/\`kdestroy\`/\`kadmin\`/\`kadmin.local\`, per-host clocks (\`date\`, \`timedatectl\`) and sshd \`GSSAPIAuthentication\` with \`.k5login\`; requests are UDP/TCP packets through the lab network, so DNS, routing and firewalls affect them. Not simulated: real cryptography, cross-realm trust, ticket renewal, forwarding/delegation, NTP packets, Windows clients.
 `,
 
   internals: `
 ### The three exchanges
+Here's the whole conversation when alice on ws01 logs in to srv01. Read it top to bottom: the numbers 1, 2 and 3 mark the three exchanges we'll go through below.
 \`\`\`
 alice (ws01)                     KDC (ns1)                       srv01
   | 1 AS-REQ  alice → krbtgt         |                               |
@@ -86,46 +88,50 @@ alice (ws01)                     KDC (ns1)                       srv01
   |------------------------------------------------------------------>|
   |                                    srv01 decrypts with its keytab |
 \`\`\`
-1. **AS exchange** (Authentication Service, \`kinit\`): the client asks for a TGT. With pre-authentication (the default, \`+preauth\`) the KDC first answers *KDC_ERR_PREAUTH_REQUIRED*; the client then sends its current time **encrypted with the key derived from the password**. If the KDC can decrypt it with its copy of the key, the password was right, and the timestamp must be within 5 minutes of the KDC's clock. The reply contains the TGT (encrypted with the **krbtgt** key, which only the KDC knows) and a session key encrypted for the client. Why the extra round trip? Part of the reply is encrypted with the user's key. Without pre-authentication, **anyone** could ask the KDC for a reply for any user and then try passwords against it on their own computer, as fast as they like, without the KDC ever noticing (this attack is called *AS-REP roasting*). Pre-authentication makes the client prove it knows the password **before** the KDC sends anything encrypted with that key.
-2. **TGS exchange** (Ticket-Granting Service, \`kvno\`, or automatically when you use a service): the client presents the TGT plus an **authenticator** (timestamp encrypted with the session key) and names the service. The KDC returns a **service ticket** encrypted with the **service's** long-term key, with the key version number (**kvno**).
-3. **AP exchange** (the application): the client hands the service ticket to the server. The server decrypts it **with the key in its keytab**: if the keytab lacks that kvno, it cannot. No KDC is involved in this step; servers never talk to the KDC to verify a user.
+1. **AS exchange** (Authentication Service, \`kinit\`): the client asks for a TGT. With pre-authentication (the default, \`+preauth\`) the KDC first answers *KDC_ERR_PREAUTH_REQUIRED*. The client then sends its current time **encrypted with the key derived from the password**. If the KDC can decrypt it with its own copy of the key, the password was right, and the timestamp must also be within 5 minutes of the KDC's clock. The reply contains the TGT (encrypted with the **krbtgt** key, which only the KDC knows) and a session key encrypted for the client. Why the extra round trip? Part of the reply is encrypted with the user's key. Without pre-authentication, **anyone** could ask the KDC for a reply for any user and then try passwords against it on their own computer, as fast as they like, without the KDC ever noticing (this attack is called *AS-REP roasting*). Pre-authentication makes the client prove it knows the password **before** the KDC sends anything encrypted with that key.
+2. **TGS exchange** (Ticket-Granting Service, \`kvno\`, or automatically when you use a service): the client presents the TGT plus an **authenticator** (a timestamp encrypted with the session key), and it names the service it wants. The KDC returns a **service ticket** encrypted with the **service's** long-term key, and the ticket carries the key version number (**kvno**).
+3. **AP exchange** (the application): the client hands the service ticket to the server. The server decrypts it **with the key in its keytab**, and if the keytab lacks that kvno, it can't. Notice that no KDC is involved in this step: servers never talk to the KDC to verify a user.
 
 :::practice
 Q: alice already has a TGT. She opens an NFS share with Kerberos for the first time. Which exchange happens with the KDC, and does she type her password again?
-A: A **TGS exchange**: the client presents its TGT and gets a service ticket for nfs/<server>. No password is needed; the TGT proves who she is.
+A: A **TGS exchange**: the client presents its TGT and gets a service ticket for nfs/<server>. No password is needed, because the TGT proves who she is.
 Q: During the AP exchange, does the file server contact the KDC to check alice's ticket?
-A: **No.** The server decrypts the ticket with the key in its own keytab. That is why a wrong keytab breaks logins even when the KDC is healthy.
+A: **No.** The server decrypts the ticket with the key in its own keytab. That's why a wrong keytab breaks logins even when the KDC is healthy.
 :::
 
 ### Why time matters
-Kerberos uses timestamps instead of challenges to stop replays: every authenticator carries the client's time, and KDCs and servers reject anything more than **clockskew** (300 s) away from their own clock, plus they remember recently seen authenticators. A client 6 minutes off can type the right password and still fail ("Clock skew too great").
+Many protocols stop replays with a challenge. Kerberos uses timestamps instead. Every authenticator carries the client's time, and KDCs and servers reject anything more than **clockskew** (300 s) away from their own clock. On top of that, they remember the authenticators they have seen recently. The consequence is that a client 6 minutes off can type the right password and still fail ("Clock skew too great").
 
 :::practice
-Q: A client is 4 minutes ahead of the KDC; another is 7 minutes behind. Which one fails with "Clock skew too great"?
+Q: One client is 4 minutes ahead of the KDC, and another is 7 minutes behind. Which one fails with "Clock skew too great"?
 A: Only the one **7 minutes** behind: the limit is 300 seconds (5 minutes) in either direction.
-Q: Why does Kerberos depend on time at all, instead of using a challenge like many protocols?
-A: Authenticators carry a **timestamp** so that servers can reject replayed old messages without an extra round trip. That only works if clocks agree.
+Q: Why does Kerberos depend on time at all, when many protocols use a challenge?
+A: Authenticators carry a **timestamp** so that servers can reject replayed old messages without an extra round trip. That only works if the clocks agree.
 :::
 
 ### How names become principals
-For \`ssh srv01.corp.lab\` the client needs a ticket for \`host/<name>@<REALM>\`:
-- **Name**: the host name canonicalised through DNS (CNAMEs followed: \`www.corp.lab\` → \`srv01.corp.lab\`). With \`rdns = false\` no reverse lookup is done, so connecting to an **IP address** asks for \`host/10.0.20.10\`, which does not exist.
-- **Realm**: from \`[domain_realm]\` (\`.corp.lab = CORP.LAB\`), else the default realm.
+When you type \`ssh srv01.corp.lab\`, the client needs a ticket for \`host/<name>@<REALM>\`. So it has to work out both parts, and then the server has to map the result to an account:
+- **Name**: the host name, canonicalised through DNS (CNAMEs are followed: \`www.corp.lab\` → \`srv01.corp.lab\`). With \`rdns = false\` no reverse lookup is done, so if you connect to an **IP address** the client asks for \`host/10.0.20.10\`, which does not exist.
+- **Realm**: taken from \`[domain_realm]\` (\`.corp.lab = CORP.LAB\`), or else the default realm.
 - On the server, sshd maps the client principal to a local account: \`alice@CORP.LAB\` → \`alice\` in the default realm, or whatever \`~/.k5login\` lists.
 
 :::practice
 Q: \`ftp.corp.lab\` is a CNAME for \`files01.corp.lab\`. With rdns = false, which service principal does a Kerberos client request for \`ssh ftp.corp.lab\`?
 A: \`host/files01.corp.lab@CORP.LAB\`: the name is canonicalised through DNS by following the CNAME.
 Q: Why does \`ssh 10.0.20.10\` fall back to a password prompt while \`ssh srv01.corp.lab\` logs in with Kerberos (rdns = false)?
-A: The client asks for \`host/10.0.20.10\`, which does not exist, so Kerberos fails and another method is tried. Use the host name (or add rdns and correct PTR records).
+A: The client asks for \`host/10.0.20.10\`, which doesn't exist, so Kerberos fails and another method is tried. Use the host name (or add rdns and correct PTR records).
 :::
 
 ### Keys and key version numbers
-Every principal has a key and a **kvno** that increases when the key changes (\`cpw\`, \`ktadd\`). The KDC always encrypts with the current key; the keytab must have that kvno. **ktadd** in kadmin randomises the key and writes it to the local keytab in one step: run it **on the server that uses the keytab**. Running ktadd elsewhere, or \`cpw -randkey\` on the KDC, silently breaks the server until its keytab is replaced. Clients may hold service tickets for the old kvno until they expire, which is why keeping old keytab entries for a while is common practice.
+Every principal has a key, and a **kvno** that goes up each time the key changes (\`cpw\`, \`ktadd\`). The KDC always encrypts with the current key, so the keytab must have that kvno.
+
+This is where a common mistake comes from. **ktadd** in kadmin randomises the key and writes it to the local keytab in one step, so you run it **on the server that uses the keytab**. If you run ktadd somewhere else, or run \`cpw -randkey\` on the KDC, you silently break the server until its keytab is replaced.
+
+One more detail: clients may hold service tickets for the old kvno until they expire. That's why keeping old keytab entries for a while is common practice.
 
 :::practice
 Q: An admin ran \`ktadd host/web02.corp.lab\` on the KDC instead of on web02. What breaks, and why?
-A: Kerberos logins to **web02**: ktadd gave the principal a new key (higher kvno) and wrote it to the KDC's keytab, not web02's. The KDC now encrypts tickets with a key web02 does not have.
+A: Kerberos logins to **web02**: ktadd gave the principal a new key (higher kvno) and wrote it to the KDC's keytab, not web02's. The KDC now encrypts tickets with a key that web02 doesn't have.
 Q: How do you compare the kvno the KDC uses with the one in a server's keytab?
 A: On a client: \`kvno host/SERVER\` (the KDC's current kvno). On the server: \`klist -k\` (the kvnos in the keytab). They must match.
 :::
@@ -183,7 +189,7 @@ A: On a client: \`kvno host/SERVER\` (the KDC's current kvno). On the server: \`
   ],
 
   configIntro: `
-Kerberos configuration is small, but every line matters: the client file decides how the KDC is found and how names map to realms; the KDC files decide lifetimes and who may administer; the keytab is the service's secret.
+Kerberos configuration is small, but every line matters. It comes in three parts. The client file decides how the KDC is found and how names map to realms. The KDC files decide ticket lifetimes and who may administer. And the keytab is the service's secret.
 `,
 
   configFiles: [
@@ -221,34 +227,35 @@ Kerberos configuration is small, but every line matters: the client file decides
 
   troubleshootingIntro: `
 ### Read the error, then follow the chain
-Kerberos error messages are precise once you know what each one means. A login with Kerberos goes through three stages: getting a TGT (kinit), getting a ticket for the service (kvno), and the service accepting it. Find which stage fails.
+Kerberos error messages are precise once you know what each one means. A login with Kerberos goes through three stages: getting a TGT (kinit), getting a ticket for the service (kvno), and the service accepting it. Your first job is to find which stage fails, and you can test each one separately.
 
-1. **Does kinit fail?** The message says where:
-- *Cannot find KDC*: the client does not know where the KDC is (krb5.conf, or the DNS SRV records).
-- *Cannot contact any KDC*: the KDC was found but does not answer (network, firewall, or the KDC is down). A slow failure means packets are dropped; a fast one means nothing listens.
+1. **Does kinit fail?** Then the message tells you where:
+- *Cannot find KDC*: the client doesn't know where the KDC is (krb5.conf, or the DNS SRV records).
+- *Cannot contact any KDC*: the KDC was found but it doesn't answer (network, firewall, or the KDC is down). A slow failure means packets are dropped; a fast one means nothing listens.
 - *Clock skew too great*: the client's clock is more than 5 minutes off the KDC's.
 - *Password incorrect* or *not found in Kerberos database*: the account or the password.
-2. **kinit works, but the service does not?** Run \`kvno host/NAME\`. *Server not found* means the service's principal is missing, or the name is wrong: Kerberos needs the full name (FQDN), not a CNAME alias or an IP address, and the right realm.
-3. **kvno works, but the login does not?** The problem is on the server: the keytab is missing or holds an older key version (compare \`klist -ke\` with \`kvno\`), the service is not configured for Kerberos (GSSAPIAuthentication), the user mapping is wrong (\`.k5login\`), or the server's clock is off.
+2. **kinit works, but the service does not?** Run \`kvno host/NAME\`. *Server not found* means the service's principal is missing, or the name is wrong: Kerberos needs the full name (FQDN), not a CNAME alias or an IP address, and it needs the right realm.
+3. **kvno works, but the login does not?** Then the problem is on the server: the keytab is missing or holds an older key version (compare \`klist -ke\` with \`kvno\`), the service isn't configured for Kerberos (GSSAPIAuthentication), the user mapping is wrong (\`.k5login\`), or the server's clock is off.
 4. **Always check the KDC's log.** \`journalctl -u krb5-kdc\` shows every request and its result.
 5. **Prove the fix with a login that cannot fall back** to another method: \`ssh -o PubkeyAuthentication=no -o PasswordAuthentication=no\`.
 
 :::practice
-Q: kinit fails at once with "Cannot contact any KDC". Is that more likely a firewall drop or a KDC that is not running?
+Q: kinit fails at once with "Cannot contact any KDC". Is that more likely a firewall drop or a KDC that isn't running?
 A: A **fast** failure means something answered with an error: either nothing listens on port 88 (the KDC is down) or a firewall **rejects** the request. A firewall that drops would make kinit wait before failing. Check \`systemctl status krb5-kdc\` and the KDC host's ruleset.
 Q: kinit works, but \`kvno host/fs02.example.org\` says "Server not found in Kerberos database". What do you check?
 A: Whether the **principal exists** with exactly that name (use the FQDN, not an alias or IP) in the right realm: \`kadmin.local -q "getprinc host/fs02.example.org"\`.
 :::
 
 ### Where to look
+There are three places to look, and each one shows a different side of the same login:
 - Client: \`kinit\`, \`klist\`, \`kvno host/NAME\`, \`ssh -v\`, \`date\` or \`timedatectl\`, \`host -t SRV _kerberos._udp.DOMAIN\`.
 - KDC: \`journalctl -u krb5-kdc\` (one line per request: AS_REQ or TGS_REQ, the client, the service and the result: ISSUE, NEEDED_PREAUTH, PREAUTH_FAILED, CLIENT_NOT_FOUND, LOOKING_UP_SERVER ...), and \`kadmin.local -q "getprinc NAME"\`.
 - Server: \`klist -ke\` (the keytab), \`sshd -T | grep gssapi\`, the sshd log (GSSAPI errors only appear at LogLevel DEBUG1).
 
 :::practice
-Q: Where do you see, for each request, whether the KDC issued a ticket or why it refused?
-A: In the KDC's log: \`journalctl -u krb5-kdc\` (results such as ISSUE, PREAUTH_FAILED, CLIENT_NOT_FOUND).
-Q: Which command shows the key versions stored in a server's keytab?
+Q: Where can you see, for each request, whether the KDC issued a ticket or why it refused?
+A: In the KDC's log: \`journalctl -u krb5-kdc\` (with results such as ISSUE, PREAUTH_FAILED, CLIENT_NOT_FOUND).
+Q: Which command shows you the key versions stored in a server's keytab?
 A: \`klist -ke\` on the server.
 :::
 

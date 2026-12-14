@@ -164,16 +164,16 @@ export const PFSENSE_LESSON: Lesson = {
   moduleId: 'D',
   title: 'pfSense: firewall, NAT and troubleshooting',
   level: 'intermediate',
-  summary: 'How a pfSense firewall assigns interfaces, routes, filters and translates traffic, where its configuration and logs live, and how to find out (and safely fix) why traffic is blocked.',
+  summary: 'How a pfSense firewall assigns interfaces, routes, filters and translates traffic, where it keeps its configuration and logs, and how you find out (and safely fix) why traffic is blocked.',
   concepts: ['pfsense.rules', 'pfsense.nat', 'fw.stateful', 'fw.path', 'net.nat', 'net.vlan', 'net.routing', 'net.dhcp', 'dns.resolution', 'ops.recovery'],
   mode: 'simulated',
   guide: PFSENSE_GUIDE,
   caseStudyIds: ['pfsense-blocks'],
 
   what: `
-**pfSense CE** (Community Edition) is a free, open-source firewall and router built on FreeBSD and its **pf** packet filter, installed as a complete system and managed through a web interface. It is often the **perimeter firewall** between an organisation's networks and the Internet, common in small and medium networks, labs and competitions.
+**pfSense CE** (Community Edition) is a free, open-source firewall and router. It's built on FreeBSD and FreeBSD's **pf** packet filter. You install it as a complete system, and you manage it through a web interface. You'll often find it as the **perimeter firewall**, the one that sits between an organisation's networks and the Internet. It's common in small and medium networks, labs and competitions.
 
-It does in one box what the lab's Linux router rtr01 does with separate pieces ([nftables](#/lesson/nftables/what), [NAT](#/lesson/nat/what), [VLANs](#/lesson/vlan/what), [DHCP](#/lesson/dhcp/what)):
+If you've worked through the earlier lessons, you already know the pieces. The lab's Linux router rtr01 does the same work with separate parts ([nftables](#/lesson/nftables/what), [NAT](#/lesson/nat/what), [VLANs](#/lesson/vlan/what), [DHCP](#/lesson/dhcp/what)). pfSense does it all in one box. Here's how the two line up:
 
 | Function | Linux router (rtr01) | pfSense |
 |---|---|---|
@@ -184,38 +184,49 @@ It does in one box what the lab's Linux router rtr01 does with separate pieces (
 | DHCP / DNS | isc-dhcp-server, bind9 on ns1 | Services > DHCP Server, DNS Resolver (unbound) |
 
 ### In the simulator
-The lab's perimeter firewall **fw01** is a simulated pfSense CE 2.7.2:
+The lab's perimeter firewall is called **fw01**, and it's a simulated pfSense CE 2.7.2. It has three interfaces:
 - **WAN** \`vtnet0\` 203.0.113.10.
-- **LAN** \`vtnet1\` 10.0.20.254 (server network; rtr01 routes the internal networks 10.0.0.0/16 to it).
+- **LAN** \`vtnet1\` 10.0.20.254 (the server network; rtr01 routes the internal networks 10.0.0.0/16 to it).
 - **DMZ** (opt1) \`vtnet2\` 172.16.50.1/24 with the web server **dmz01** (172.16.50.10, published as portal.corp.lab).
 
-Simulated: \`/conf/config.xml\` compiled into a pf ruleset (ingress filtering, first match, keep state, rdr before filtering, outbound NAT, logged default deny), the **webConfigurator** on ws01 (Interfaces, Aliases, Rules, NAT, Firewall log, States) and the console shell (\`pfctl\`, \`easyrule\`, \`viconfig\`, \`/etc/rc.filter_configure\`, \`ifconfig\`, \`netstat -rn\`, \`/var/log/filter.log\`). The sandbox, the pfSense tickets and **Lab 3** run on it. Not simulated (examples are from real systems): DHCP and DNS services, VLANs, VPNs, gateway monitoring, floating rules, packages.
+What's simulated: \`/conf/config.xml\` compiled into a pf ruleset (ingress filtering, first match, keep state, rdr before filtering, outbound NAT, logged default deny), the **webConfigurator** on ws01 (Interfaces, Aliases, Rules, NAT, Firewall log, States) and the console shell (\`pfctl\`, \`easyrule\`, \`viconfig\`, \`/etc/rc.filter_configure\`, \`ifconfig\`, \`netstat -rn\`, \`/var/log/filter.log\`). The sandbox, the pfSense tickets and **Lab 3** all run on it.
+
+What's not simulated (the examples for these come from real systems): DHCP and DNS services, VLANs, VPNs, gateway monitoring, floating rules, packages.
 
 ### The example network
-- **WAN** = \`vtnet0\`, DHCP from an upstream router: 192.168.1.50/24, gateway 192.168.1.1 (an RFC1918 address: typical of labs and home networks).
+The explanations below use one example network throughout, so it's worth a look now:
+- **WAN** = \`vtnet0\`, DHCP from an upstream router: 192.168.1.50/24, gateway 192.168.1.1 (an RFC1918 address, which is typical of labs and home networks).
 - **LAN** = \`vtnet1\`, 10.0.10.1/24 (office, admin workstation 10.0.10.25).
 - **OPT1 "DEV"** = \`vtnet1.30\` (VLAN 30 on vtnet1), 10.0.30.1/24, client dev01 10.0.30.25.
 - **OPT2 "SERVERS"** = \`vtnet2\`, 10.0.20.1/24, srv01 10.0.20.10.
 
 ### What pfSense is not
-- Not a switch: the switch or hypervisor must carry VLAN tags to it on a trunk.
-- It does not filter traffic that never crosses it (two hosts in the same VLAN talk directly).
-- Not configured by editing files: the GUI (or console menu) writes \`config.xml\`, from which everything else is generated.
+- It's not a switch. The switch or hypervisor must carry VLAN tags to it on a trunk.
+- It doesn't filter traffic that never crosses it. Two hosts in the same VLAN talk to each other directly, so pfSense never sees those packets.
+- It's not configured by editing files. The GUI (or the console menu) writes \`config.xml\`, and everything else is generated from that file.
 
 :::practice
-Q: Two hosts in VLAN 30 cannot talk to each other. Can a rule on pfSense's OPT1 tab be the cause?
+Q: Two hosts in VLAN 30 can't talk to each other. Can a rule on pfSense's OPT1 tab be the cause?
 A: **No.** Traffic inside one VLAN goes through the switch directly and never crosses pfSense, so its rules never see it. Look at the hosts and the switch.
-Q: Why should you not edit files under /var/unbound on pfSense to change DNS settings?
-A: pfSense is configured through **config.xml** (via the GUI or console); those files are regenerated from it and your edit is overwritten.
+Q: Why shouldn't you edit files under /var/unbound on pfSense to change DNS settings?
+A: pfSense is configured through **config.xml** (via the GUI or console). Those files are regenerated from it, so your edit is overwritten.
 :::
 `,
 
   internals: `
 ### Interfaces: physical, logical and VLAN
-pfSense separates the **physical** interface (driver name + unit: \`vtnet0\` on KVM/Proxmox VirtIO, \`igb0\`/\`igc0\` on Intel NICs, \`em0\` on e1000, \`vmx0\` on VMware) from the **logical** name used everywhere in the GUI and config: \`wan\`, \`lan\`, \`opt1\`, \`opt2\`… (you can add a description such as DEV). Rules, DHCP and NAT refer to the logical name, so if an assignment changes, all of them silently follow the new NIC. The other way round: if the **physical** names in config.xml no longer exist (for example the VM's NICs were changed from e1000 \`em0\`/\`em1\` to VirtIO \`vtnet0\`/\`vtnet1\`), pfSense stops at boot with an interface-assignment prompt, because it cannot find the NICs it was told to use. Assign the new NICs to WAN and LAN (console option 1); rules, DHCP and NAT follow the logical names, so the rest of the configuration is kept.
-- Assign at **Interfaces > Assignments**, or from the console with **option 1 "Assign Interfaces"** (it first asks "Should VLANs be set up now?", then which NIC is WAN, LAN and optional interfaces).
-- Address them with **option 2 "Set interface(s) IP address"** (also offers to enable DHCP on LAN and to revert the GUI to HTTP) or at Interfaces > (name).
-- A **VLAN** is created at Interfaces > Assignments > VLANs (parent \`vtnet1\`, tag 30), which creates \`vtnet1.30\`; it must then be **assigned** (becomes OPTx), **enabled**, and given an address. The parent carries untagged LAN traffic and the tagged VLANs on the same wire, so the switch port must be a trunk.
+pfSense gives every interface two names, and you need to keep them apart.
+
+The **physical** interface is the driver name plus a unit number: \`vtnet0\` on KVM/Proxmox VirtIO, \`igb0\`/\`igc0\` on Intel NICs, \`em0\` on e1000, \`vmx0\` on VMware. The **logical** name is the one used everywhere in the GUI and the config: \`wan\`, \`lan\`, \`opt1\`, \`opt2\`… (you can add a description such as DEV).
+
+Why two names? Rules, DHCP and NAT refer to the logical name. So if an assignment changes, all of them silently follow the new NIC.
+
+It also works the other way round. Suppose the **physical** names in config.xml no longer exist, for example because the VM's NICs were changed from e1000 \`em0\`/\`em1\` to VirtIO \`vtnet0\`/\`vtnet1\`. pfSense then stops at boot with an interface-assignment prompt, because it can't find the NICs it was told to use. The fix is to assign the new NICs to WAN and LAN (console option 1). Rules, DHCP and NAT follow the logical names, so the rest of the configuration is kept.
+
+Here's how you set interfaces up:
+- Assign them at **Interfaces > Assignments**, or from the console with **option 1 "Assign Interfaces"** (it first asks "Should VLANs be set up now?", then which NIC is WAN, LAN and optional interfaces).
+- Address them with **option 2 "Set interface(s) IP address"** (which also offers to enable DHCP on LAN and to revert the GUI to HTTP) or at Interfaces > (name).
+- You create a **VLAN** at Interfaces > Assignments > VLANs (parent \`vtnet1\`, tag 30), which creates \`vtnet1.30\`. That isn't enough on its own: the VLAN must then be **assigned** (it becomes OPTx), **enabled**, and given an address. The parent carries untagged LAN traffic and the tagged VLANs on the same wire, so the switch port must be a trunk.
 
 :::practice
 Q: You create VLAN 40 on parent vtnet1. Name the steps before hosts in VLAN 40 can use pfSense as their gateway.
@@ -225,9 +236,11 @@ A: They **follow the logical name** and now apply to the new NIC.
 :::
 
 ### WAN and LAN
-- WAN is usually DHCP (from an ISP or upstream router) or static with an explicit **gateway** (System > Routing > Gateways). An interface with a gateway set is treated as a WAN-type interface: automatic outbound NAT translates traffic leaving it, and it gets no automatic "allow" rules.
-- On WAN the wizard ticks **Block private networks and loopback addresses** and **Block bogon networks**. These automatic rules drop inbound packets from RFC1918 (10/8, 172.16/12, 192.168/16) and unassigned address space. In a lab where the WAN itself is 192.168.1.0/24, every connection *initiated* from the upstream network (port forwards, GUI on WAN, VPN from the upstream LAN) is dropped before your WAN rules are evaluated. Untick it only when the WAN really is a private network.
-- LAN gets two default rules: **Default allow LAN to any rule** (IPv4 and IPv6) and the **anti-lockout rule**, an automatic rule that always passes the webGUI and SSH ports to the LAN address (System > Advanced > Admin Access to disable it).
+WAN and LAN start out with different settings, and the differences explain a lot of surprises:
+
+- WAN is usually DHCP (from an ISP or upstream router) or static with an explicit **gateway** (System > Routing > Gateways). pfSense treats any interface with a gateway set as a WAN-type interface. That has two effects: automatic outbound NAT translates traffic leaving it, and it gets no automatic "allow" rules.
+- On WAN the wizard ticks **Block private networks and loopback addresses** and **Block bogon networks**. These automatic rules drop inbound packets from RFC1918 (10/8, 172.16/12, 192.168/16) and from unassigned address space. Think about what that means in a lab where the WAN itself is 192.168.1.0/24: every connection *initiated* from the upstream network (port forwards, GUI on WAN, VPN from the upstream LAN) is dropped before your WAN rules are evaluated. Untick it only when the WAN really is a private network.
+- LAN gets two default rules. One is the **Default allow LAN to any rule** (IPv4 and IPv6). The other is the **anti-lockout rule**, an automatic rule that always passes the webGUI and SSH ports to the LAN address (you can disable it at System > Advanced > Admin Access).
 
 :::practice
 Q: Your lab pfSense has WAN 192.168.1.50 on a home network. A port forward works from the Internet but not from your laptop at 192.168.1.20. Which WAN setting is the likely cause?
@@ -237,34 +250,42 @@ A: **Default allow LAN to any** (IPv4 and IPv6) and the **anti-lockout rule** fo
 :::
 
 ### Routing
-Diagnostics > Routes (or \`netstat -rn -f inet\` in the shell) shows the FreeBSD routing table: connected networks, the default route via the default gateway, and static routes from System > Routing > Static Routes. **dpinger** pings each gateway's monitor IP; a gateway marked down can be removed from the routing table or fail over in a gateway group. A firewall rule may set a **gateway** (policy routing), which overrides the routing table for traffic matching that rule; note that this also sends traffic for local networks out of that gateway unless a rule above it passes local traffic without a gateway.
+To see where pfSense will send a packet, open Diagnostics > Routes (or run \`netstat -rn -f inet\` in the shell). That shows you the FreeBSD routing table: connected networks, the default route via the default gateway, and static routes from System > Routing > Static Routes.
+
+How does pfSense know a gateway is working? A process called **dpinger** pings each gateway's monitor IP. A gateway marked down can be removed from the routing table, or it can fail over in a gateway group.
+
+A firewall rule may also set a **gateway**. This is called policy routing, and it overrides the routing table for traffic matching that rule. There's a side effect to watch for: it also sends traffic for local networks out of that gateway, unless a rule above it passes local traffic without a gateway.
 
 :::practice
-Q: A LAN rule sends all traffic out of gateway WAN2 (policy routing). Now LAN clients cannot reach a server on the DMZ interface. Why, and what is the fix?
+Q: A LAN rule sends all traffic out of gateway WAN2 (policy routing). Now LAN clients can't reach a server on the DMZ interface. Why, and what is the fix?
 A: The rule's gateway overrides the routing table, so DMZ traffic is also sent to WAN2. Add a rule **above it** that passes traffic to local networks **without** a gateway set.
 Q: Which pfSense process decides whether a gateway is up?
 A: **dpinger**, which pings each gateway's monitor IP.
 :::
 
 ### Firewall rules: where and in which order
-- Rules are configured **per interface** and evaluated on the interface where the traffic **enters** pfSense. To control what VLAN 30 can reach, edit the **OPT1** tab, not WAN. Outbound traffic is passed automatically.
-- Order: floating rules (quick) → interface group rules → interface rules, each **top to bottom, first match wins** (pfSense generates \`quick\` rules).
-- If nothing matches: **implicit default deny** ("Default deny rule IPv4/IPv6", logged by default).
-- A **newly assigned OPT interface has no rules**, so everything entering it is blocked, including ping to its own gateway (DHCP is the exception: the DHCP server adds automatic rules).
-- **Floating rules** apply to several interfaces and directions, and can be non-quick (last match wins); use them sparingly (traffic shaping, "block this everywhere").
-- **Aliases** (Firewall > Aliases) name hosts, networks, ports or URL tables; they become pf tables and keep rules readable.
-- Changes take effect on **Apply Changes**: the whole ruleset is regenerated and reloaded atomically. **Existing states keep flowing** until they expire or are killed: a new block rule does not cut a connection that is already established.
+Two questions decide what a rule does: which interface it's on, and where it sits in the order.
+
+- Rules are configured **per interface**, and pfSense evaluates them on the interface where the traffic **enters** it. So to control what VLAN 30 can reach, you edit the **OPT1** tab, not WAN. Outbound traffic is passed automatically.
+- The order is: floating rules (quick) → interface group rules → interface rules. Each of those is read **top to bottom, first match wins** (pfSense generates \`quick\` rules).
+- If nothing matches, the packet meets the **implicit default deny** ("Default deny rule IPv4/IPv6", logged by default).
+- A **newly assigned OPT interface has no rules**, so everything entering it is blocked, including ping to its own gateway. DHCP is the exception, because the DHCP server adds automatic rules.
+- **Floating rules** apply to several interfaces and directions, and they can be non-quick (last match wins). Use them sparingly (traffic shaping, "block this everywhere").
+- **Aliases** (Firewall > Aliases) give a name to hosts, networks, ports or URL tables. They become pf tables, and they keep rules readable.
+- Changes take effect on **Apply Changes**: the whole ruleset is regenerated and reloaded atomically. But **existing states keep flowing** until they expire or are killed. In other words, a new block rule doesn't cut a connection that is already established.
 
 :::practice
 Q: To stop the guest VLAN (OPT3) from reaching LAN, but let it reach the Internet, which tab and order do you use?
 A: The **OPT3** tab (where guest traffic enters): first a **block** rule to the LAN net, then a **pass** rule to any. First match wins, so the block must be above the pass.
-Q: A new OPT interface is enabled and has an address and a DHCP server. Clients get leases but cannot ping the gateway. Why?
-A: A new OPT interface has **no pass rules**, so everything entering it hits the default deny; DHCP works only because the DHCP server adds its own automatic rules.
+Q: A new OPT interface is enabled and has an address and a DHCP server. Clients get leases but can't ping the gateway. Why?
+A: A new OPT interface has **no pass rules**, so everything entering it hits the default deny. DHCP works only because the DHCP server adds its own automatic rules.
 :::
 
 ### NAT
-- **Outbound NAT** (Firewall > NAT > Outbound) rewrites the source of traffic leaving a WAN-type interface. Modes: **Automatic** (generated mappings for every internal subnet), **Hybrid** (your manual mappings first, then automatic ones), **Manual** (only your mappings; when you switch to Manual the current automatic ones are copied, but **subnets added later are not**), **Disabled**.
-- **Port Forward** (destination NAT, \`rdr\`) translates inbound WAN traffic to an internal host. The rdr happens before filtering, so the filter rule must match the **internal** address and port: use "Add associated filter rule". With Filter rule association "None", no pass rule exists and the forwarded traffic hits the default deny. Two more things must be true: the WAN rule **Block private networks** drops sources from 10.x, 172.16–31.x and 192.168.x before any of your rules, so a test from a private upstream network fails while the Internet works; and the internal server must send its **replies back through pfSense** (its default gateway must be pfSense), otherwise they never pass the state that would translate them back.
+pfSense can translate addresses in several ways. Let's take them one at a time:
+
+- **Outbound NAT** (Firewall > NAT > Outbound) rewrites the source of traffic leaving a WAN-type interface. It has four modes: **Automatic** (generated mappings for every internal subnet), **Hybrid** (your manual mappings first, then automatic ones), **Manual** (only your mappings; when you switch to Manual the current automatic ones are copied, but **subnets added later are not**), and **Disabled**.
+- **Port Forward** (destination NAT, \`rdr\`) translates inbound WAN traffic to an internal host. The rdr happens before filtering, so the filter rule must match the **internal** address and port. The simple way to get that right is "Add associated filter rule". With Filter rule association "None", no pass rule exists and the forwarded traffic hits the default deny. Two more things must be true. First, the WAN rule **Block private networks** drops sources from 10.x, 172.16–31.x and 192.168.x before any of your rules, so a test from a private upstream network fails while the Internet works. Second, the internal server must send its **replies back through pfSense** (its default gateway must be pfSense). Otherwise the replies never pass the state that would translate them back.
 - **NAT reflection** lets internal clients use the public address of a port forward (System > Advanced > Firewall & NAT, disabled by default). Split DNS (a DNS Resolver host override pointing to the internal address) is usually cleaner.
 - **1:1 NAT** maps a whole external address to one internal address in both directions.
 
@@ -276,19 +297,25 @@ A: Internal clients get the server's **internal** address from a DNS Resolver ho
 :::
 
 ### States
-Every passed connection creates a **state** (Diagnostics > States; \`pfctl -ss\`). Replies match the state, not the rules, which is why you never write rules for return traffic. \`pfctl -si\` shows the table size and counters; the limit is Firewall Maximum States (System > Advanced > Firewall & NAT). **Reset States** flushes the whole table and drops every connection; killing the states of one host (\`pfctl -k 10.0.30.25\`) is the targeted alternative.
+Every connection that pfSense passes creates a **state**, a record of that connection (Diagnostics > States; \`pfctl -ss\`). Replies match the state, not the rules. That's why you never write rules for return traffic.
+
+\`pfctl -si\` shows you the table size and counters. The limit is Firewall Maximum States (System > Advanced > Firewall & NAT).
+
+There are two ways to remove states, and they're very different in effect. **Reset States** flushes the whole table and drops every connection. Killing the states of one host (\`pfctl -k 10.0.30.25\`) is the targeted alternative.
 
 :::practice
 Q: You block a host that already has an open RDP session through pfSense. Its session keeps working. What is the targeted way to cut it?
 A: Kill that host's states: Diagnostics > States (filter by address, X), or \`pfctl -k ADDRESS\`. Its next packet is then evaluated against the rules.
 Q: Why should you avoid "Reset States" for this?
-A: It flushes the **whole** state table and drops every connection through the firewall, not only the one you are interested in.
+A: It flushes the **whole** state table and drops every connection through the firewall, not only the one you're interested in.
 :::
 
 ### Services on the firewall
-- **DHCP** (Services > DHCP Server, one tab per static interface). pfSense 2.7.x has two back-ends: **ISC DHCP** (default in 2.7.2, deprecated upstream) and **Kea** (System > Advanced > Networking > Server Backend). Leases: Status > DHCP Leases.
-- **DNS Resolver** (unbound, Services > DNS Resolver): resolves recursively by default (or forwards to System > General DNS servers in forwarding mode), registers DHCP leases if asked, supports **host overrides**. It answers subnets of local interfaces automatically; other subnets (behind static routes, VPN) need an **access list** entry or get REFUSED. Its config is generated as \`/var/unbound/unbound.conf\`. The **DNS Forwarder** (dnsmasq) is the alternative; only one can use port 53.
-- **VPN**: OpenVPN (VPN > OpenVPN), IPsec (VPN > IPsec), WireGuard (package). Each VPN gets its own **rules tab** (OpenVPN, IPsec, WireGuard); traffic arriving through the tunnel is filtered there, so a working tunnel with an empty tab passes nothing. Check: Status > Services, Status > OpenVPN / IPsec / WireGuard, the VPN log tab, and the WAN rule allowing the VPN port.
+pfSense isn't only a packet filter. It also runs network services, and each one has its own place in the GUI:
+
+- **DHCP** (Services > DHCP Server, one tab per static interface). pfSense 2.7.x has two back-ends: **ISC DHCP** (the default in 2.7.2, deprecated upstream) and **Kea** (System > Advanced > Networking > Server Backend). To see the leases, go to Status > DHCP Leases.
+- **DNS Resolver** (unbound, Services > DNS Resolver). By default it resolves recursively (or, in forwarding mode, it forwards to the System > General DNS servers). It registers DHCP leases if asked, and it supports **host overrides**. It answers subnets of local interfaces automatically. Other subnets (behind static routes, VPN) need an **access list** entry, or they get REFUSED. Its config is generated as \`/var/unbound/unbound.conf\`. The **DNS Forwarder** (dnsmasq) is the alternative, and only one of the two can use port 53.
+- **VPN**: OpenVPN (VPN > OpenVPN), IPsec (VPN > IPsec), WireGuard (package). Each VPN gets its own **rules tab** (OpenVPN, IPsec, WireGuard). Traffic arriving through the tunnel is filtered there, so a working tunnel with an empty tab passes nothing. What to check: Status > Services, Status > OpenVPN / IPsec / WireGuard, the VPN log tab, and the WAN rule allowing the VPN port.
 
 :::practice
 Q: Clients on a VPN subnet get REFUSED from pfSense's DNS Resolver, while LAN clients resolve fine. What is missing?
@@ -298,14 +325,16 @@ A: The **OpenVPN** tab: traffic arriving through the tunnel is filtered there, a
 :::
 
 ### Logs and captures
-- **Status > System Logs > Firewall** shows logged packets (default block rules log; pass rules only if "Log" is ticked on the rule). Each entry's icon names the matching rule; the **Easy Rule** icons add a pass or block rule for that source in one click.
-- Raw: \`/var/log/filter.log\`, one CSV line per packet:
+When you need evidence of what pfSense did with a packet, these are the places to look:
+
+- **Status > System Logs > Firewall** shows logged packets. The default block rules log; pass rules log only if "Log" is ticked on the rule. Each entry's icon names the matching rule, and the **Easy Rule** icons add a pass or block rule for that source in one click.
+- The raw log is \`/var/log/filter.log\`, with one CSV line per packet. Here's one:
 \`\`\`
 Oct 21 09:14:02 pfSense filterlog[40312]: 5,,,1000000103,vtnet1.30,match,block,in,4,0x0,,64,51344,0,DF,6,tcp,60,10.0.30.25,10.0.20.10,51514,443,0,S,3912442117,,64240,,mss;sackOK;TS;nop;wscale
 \`\`\`
-  Rule number 5, tracker 1000000103 (default deny IPv4), interface vtnet1.30, block, in, IPv4 … TCP 10.0.30.25:51514 → 10.0.20.10:443, flags S (a new connection).
-- **Diagnostics > Packet Capture** runs tcpdump on an interface. From the shell: \`tcpdump -ni vtnet1.30 host 10.0.30.25\` (on the parent, \`tcpdump -ni vtnet1 vlan 30 and host 10.0.30.25\`, because frames there carry the tag).
-- **Diagnostics > Ping / Traceroute / Test Port** test from the firewall with a chosen source address; **Diagnostics > Command Prompt** runs shell commands from the GUI.
+  Reading it from the left: rule number 5, tracker 1000000103 (default deny IPv4), interface vtnet1.30, block, in, IPv4 … TCP 10.0.30.25:51514 → 10.0.20.10:443, flags S (a new connection).
+- **Diagnostics > Packet Capture** runs tcpdump on an interface. From the shell: \`tcpdump -ni vtnet1.30 host 10.0.30.25\`. On the parent it's \`tcpdump -ni vtnet1 vlan 30 and host 10.0.30.25\`, because frames there carry the tag.
+- **Diagnostics > Ping / Traceroute / Test Port** test from the firewall with a source address you choose. **Diagnostics > Command Prompt** runs shell commands from the GUI.
 
 :::practice
 Q: A filterlog line contains \`...,1000000103,vtnet0,match,block,in,4,...\`. What does it tell you?
@@ -315,17 +344,21 @@ A: On the parent vtnet1 the frames carry a VLAN tag, so the filter must say \`vl
 :::
 
 ### config.xml: the single source of truth
-Everything above is stored in \`/cf/conf/config.xml\`. The GUI validates input, writes the file, keeps the previous version in \`/cf/conf/backup/\` (Diagnostics > Backup & Restore > Config History), and then reloads the affected subsystem, which **regenerates** the real configuration (\`/tmp/rules.debug\`, \`/var/unbound/unbound.conf\`, \`/var/dhcpd/etc/dhcpd.conf\`…). Editing those generated files is pointless (they are overwritten); editing config.xml by hand skips validation and history, is not applied until the subsystem reloads, is shadowed by \`/tmp/config.cache\`, and an XML error can stop the next boot. If a hand edit is truly unavoidable: back up the file, edit, \`rm /tmp/config.cache\`, then reload the subsystem or reboot.
+Everything above is stored in one file, \`/cf/conf/config.xml\`. When you save something in the GUI, four things happen. The GUI validates your input. It writes the file. It keeps the previous version in \`/cf/conf/backup/\` (Diagnostics > Backup & Restore > Config History). Then it reloads the affected subsystem, which **regenerates** the real configuration (\`/tmp/rules.debug\`, \`/var/unbound/unbound.conf\`, \`/var/dhcpd/etc/dhcpd.conf\`…).
+
+That tells you why editing files by hand is a bad idea here. Editing those generated files is pointless, because they are overwritten. Editing config.xml by hand has several problems: it skips validation and history, it's not applied until the subsystem reloads, it's shadowed by \`/tmp/config.cache\`, and an XML error can stop the next boot.
+
+If a hand edit is truly unavoidable, do it in this order: back up the file, edit, \`rm /tmp/config.cache\`, then reload the subsystem or reboot.
 
 :::practice
 Q: You edited /var/unbound/unbound.conf directly on pfSense. Why is your change gone after the next DNS Resolver save?
-A: unbound.conf is **generated** from config.xml every time the service is configured. Make the change in the GUI (or its custom options) so it is stored in config.xml.
+A: unbound.conf is **generated** from config.xml every time the service is configured. Make the change in the GUI (or its custom options) so it's stored in config.xml.
 Q: Where do you find a previous version of the configuration after a bad change?
 A: In **/cf/conf/backup/** (Diagnostics > Backup & Restore > Config History), or from the console with option 15.
 :::
 
 ### Which action applies which change
-Each part of pfSense is applied by its own action, so choose the smallest one that covers your change:
+Each part of pfSense is applied by its own action. So when you've changed something, choose the smallest action that covers your change:
 | You changed | Smallest action that applies it |
 |---|---|
 | Firewall rules, aliases or NAT | **Apply Changes** / filter reload (existing states are kept) |
@@ -333,7 +366,7 @@ Each part of pfSense is applied by its own action, so choose the smallest one th
 | An interface's address or VLAN | **Apply** on that interface |
 | Nothing is wrong with the config, but one host keeps an old connection | **Kill that host's states** (\`pfctl -k ADDRESS\`) |
 | Hardware, a kernel tunable, or something the GUI says needs it | **Reboot**, in a maintenance window |
-Restarting a service also clears its runtime data: restarting unbound empties its DNS cache, restarting a VPN server disconnects its clients. Clients may still cache an old DNS answer until its TTL expires.
+Keep in mind that restarting a service also clears its runtime data. Restarting unbound empties its DNS cache, and restarting a VPN server disconnects its clients. Clients may still cache an old DNS answer until its TTL expires.
 
 :::practice
 Q: You edited a firewall alias. What is the smallest action that applies it?
@@ -341,7 +374,6 @@ A: **Apply Changes** (a filter reload). No service restart or reboot is needed, 
 Q: You changed the DHCP server's DNS option for a LAN. What applies it, and when do clients see the new value?
 A: **Restart the DHCP service** (saving does this). Clients get the new option when they **renew** their lease.
 :::
-
 `,
 
   deployment: [
@@ -408,7 +440,7 @@ A: **Restart the DHCP service** (saving does this). Clients get the new option w
   ],
 
   configIntro: `
-pfSense settings are made in the GUI and stored in \`/cf/conf/config.xml\`. The table explains the settings that most often decide whether traffic flows, their defaults in pfSense CE 2.7.2 and their security impact. Generated files (rules.debug, unbound.conf, dhcpd.conf) are listed for **reading** during diagnosis, not for editing.
+You make pfSense settings in the GUI, and they're stored in \`/cf/conf/config.xml\`. The table explains the settings that most often decide whether traffic flows, along with their defaults in pfSense CE 2.7.2 and their security impact. You'll also see generated files in the list (rules.debug, unbound.conf, dhcpd.conf). They're there for **reading** during diagnosis, not for editing.
 `,
 
   configFiles: [
@@ -452,10 +484,12 @@ pfSense settings are made in the GUI and stored in \`/cf/conf/config.xml\`. The 
 
   operateIntro: `
 ### Change safely
+A firewall carries everyone's traffic, including your own connection to it, so a careless change can cut you off. These habits keep changes safe:
+
 - Change one thing, Apply, test, and note it (config history records each save).
-- Prefer **filter reload** (Apply) and targeted **state kills** over Reset States, interface re-saves or reboots.
-- Before changing rules that carry your own management traffic, keep the console reachable. If you lock yourself out: console → option 8 → \`easyrule pass lan tcp 10.0.10.25 10.0.10.1 443\`, or \`pfctl -d\` (filtering and NAT stop), fix the rule in the GUI, \`pfctl -e\` / reload the filter; or console option 15 to restore the previous configuration.
-- Never fix a block by disabling pf or adding "any to any" on WAN; fix the specific rule.
+- Prefer a **filter reload** (Apply) and targeted **state kills** over Reset States, interface re-saves or reboots. They disturb far less.
+- Before you change rules that carry your own management traffic, keep the console reachable. If you do lock yourself out, you have three ways back: console → option 8 → \`easyrule pass lan tcp 10.0.10.25 10.0.10.1 443\`, or \`pfctl -d\` (filtering and NAT stop), fix the rule in the GUI, \`pfctl -e\` / reload the filter; or console option 15 to restore the previous configuration.
+- Never fix a block by disabling pf or adding "any to any" on WAN. Fix the specific rule.
 
 :::practice
 Q: You must change the LAN rule that carries your own webGUI access. What do you make sure of before you click Apply?
@@ -463,27 +497,25 @@ A: That the **console** is reachable (so you can recover with easyrule or option
 Q: A colleague proposes adding "pass any to any" on WAN to make a port forward work. What is the right response?
 A: Refuse: it exposes everything behind the firewall. Find the **specific** missing piece (the associated rule, Block private networks, the server's gateway) and fix that.
 :::
-
 `,
   troubleshootingIntro: `
 ### Which part of pfSense made the decision?
-Traffic through pfSense passes several stages: the client's own settings, the interface it arrives on, the firewall rules of that interface, the state table, routing and NAT. Check them in that order, because each one only matters if the previous ones are right.
+Traffic through pfSense passes several stages: the client's own settings, the interface it arrives on, the firewall rules of that interface, the state table, routing and NAT. Check them in that order. Why that order? Because each one only matters if the previous ones are right.
 
-1. **Start with the client.** Does it have the right address, mask, gateway and DNS server from DHCP? Is it really in the VLAN you think? (Status > DHCP Leases shows which leases pfSense handed out.)
+1. **Start with the client.** Does it have the right address, mask, gateway and DNS server from DHCP? Is it really in the VLAN you think it's in? (Status > DHCP Leases shows which leases pfSense handed out.)
 2. **Check the interface assignment.** Is OPT1 really \`vtnet1.30\`? Are WAN and LAN swapped, for example after a hardware change? Is the interface enabled, with the right address? (Interfaces > Assignments and Status > Interfaces.)
-3. **Check the rules on the interface where the traffic enters.** pfSense evaluates rules on the **ingress** interface, the one where a packet arrives. Filter the firewall log by the client's IP: "Default deny rule" means no pass rule matched on that interface. A newly added OPT interface has no pass rules at all, so it blocks everything. Rules are checked top to bottom and the first match wins, so a block rule above a pass rule wins. Floating rules are checked before interface rules.
-4. **Check the states.** pfSense remembers every allowed connection in its **state table**, and existing connections keep flowing even after a rule changes. Kill the host's states before concluding a new rule "does not work". The reverse is true too: a connection that still works after you blocked it is an old state, not a broken rule.
-5. **Check routing.** Diagnostics > Routes shows the default route, static routes to internal networks and gateway status. Does the far side have a route back to the client (only needed when the traffic is not NATed)?
-6. **Check NAT.** Is Outbound NAT in Manual mode (which does not add new subnets by itself)? Does the port forward have its associated firewall rule? Does the inside server use pfSense as its gateway? Is "Block private networks" ticked on a lab WAN that uses a private address?
-7. **Capture to prove it.** Diagnostics > Packet Capture on the incoming and the outgoing interface shows where the packet stops, and whether its source address was translated.
+3. **Check the rules on the interface where the traffic enters.** pfSense evaluates rules on the **ingress** interface, the one where a packet arrives. Filter the firewall log by the client's IP. If you see "Default deny rule", no pass rule matched on that interface. A newly added OPT interface has no pass rules at all, so it blocks everything. Rules are checked top to bottom and the first match wins, so a block rule above a pass rule wins. Floating rules are checked before interface rules.
+4. **Check the states.** pfSense remembers every allowed connection in its **state table**, and existing connections keep flowing even after a rule changes. So kill the host's states before you conclude that a new rule "does not work". The reverse is true too: a connection that still works after you blocked it is an old state, not a broken rule.
+5. **Check routing.** Diagnostics > Routes shows the default route, static routes to internal networks and gateway status. Does the far side have a route back to the client? (That's only needed when the traffic is not NATed.)
+6. **Check NAT.** Is Outbound NAT in Manual mode (which doesn't add new subnets by itself)? Does the port forward have its associated firewall rule? Does the inside server use pfSense as its gateway? Is "Block private networks" ticked on a lab WAN that uses a private address?
+7. **Capture to prove it.** Run Diagnostics > Packet Capture on the incoming and the outgoing interface. It shows you where the packet stops, and whether its source address was translated.
 
 :::practice
-Q: A client on OPT1 cannot reach a server. The firewall log, filtered by the client's IP, shows "Default deny rule IPv4" on OPT1. Which step of the method does this answer, and what is the fix?
+Q: A client on OPT1 can't reach a server. The firewall log, filtered by the client's IP, shows "Default deny rule IPv4" on OPT1. Which step of the method does this answer, and what is the fix?
 A: Step 3, **the rules on the ingress interface**: no pass rule matched on OPT1. Add a pass rule for that traffic on the OPT1 tab (above any broader block).
 Q: After you blocked a host, its existing connection keeps working. Which step explains it?
 A: Step 4, **states**: the connection matches an existing state, which pf honours before rules. Kill that host's states.
 :::
-
 `,
 
   errorMap: [

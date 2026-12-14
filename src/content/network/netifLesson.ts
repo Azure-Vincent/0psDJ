@@ -5,16 +5,16 @@ export const NETIF_LESSON: Lesson = {
   moduleId: 'A',
   title: 'Network interfaces and virtual switches',
   level: 'intermediate',
-  summary: 'What a network interface is to the Linux kernel: physical, loopback, VLAN, dummy, bridge, bond, veth and tun/tap devices; interface names (eth0 vs predictable names such as ens18 and enp1s0); administrative state, carrier and operstate; /sys/class/net; Linux bridges as switches (sw01); and the virtual switches of VMware, Hyper-V, KVM/Proxmox, VirtualBox and Docker.',
+  summary: 'What a network interface is to the Linux kernel: physical, loopback, VLAN, dummy, bridge, bond, veth and tun/tap devices. Where interface names come from (eth0 vs predictable names such as ens18 and enp1s0), how administrative state, carrier and operstate differ, and what /sys/class/net shows you. Then Linux bridges as switches (sw01), and the virtual switches of VMware, Hyper-V, KVM/Proxmox, VirtualBox and Docker.',
   concepts: ['net.interfaces', 'net.vlan', 'net.arp'],
   mode: 'simulated',
 
   what: `
-To the kernel, a **network interface** is an object with a **name** (eth0), an **index**, a **MAC address**, an **MTU**, status flags, traffic counters, and zero or more IP addresses.
+What does the kernel mean by a **network interface**? It's an object with a **name** (eth0), an **index**, a **MAC address**, an **MTU**, status flags, traffic counters, and zero or more IP addresses.
 
-Addresses and routes ([IP networking](#/lesson/ipnet/what)), [VLANs](#/lesson/vlan/what), [DHCP](#/lesson/dhcp/what) and firewall rules that match \`iifname\` or \`oifname\` (the incoming or outgoing interface) all attach to interfaces. The first questions in any network fault: **does it exist, is it switched on, does it have a link, and is it connected where I think it is?**
+Almost everything else in networking hangs off that object. Addresses and routes ([IP networking](#/lesson/ipnet/what)), [VLANs](#/lesson/vlan/what), [DHCP](#/lesson/dhcp/what) and firewall rules that match \`iifname\` or \`oifname\` (the incoming or outgoing interface) all attach to interfaces. That's why the first questions in any network fault are about the interface: **does it exist, is it switched on, does it have a link, and is it connected where I think it is?**
 
-Interface **types**:
+Not every interface is a network card. Here are the interface **types** you'll come across:
 
 | Type | Example | What it is |
 |---|---|---|
@@ -29,37 +29,38 @@ Interface **types**:
 | WireGuard, GRE, VXLAN | wg0, gre1, vxlan100 | Tunnels: packets are encapsulated and sent over another interface. |
 
 ### Virtual switches
-Every **hypervisor** (the software that runs virtual machines: KVM, Proxmox, VMware ESXi, Hyper-V) contains a software switch. A VM's virtual NIC is "cabled" to one of its ports, and the switch has uplinks to physical NICs.
+A **hypervisor** is the software that runs virtual machines: KVM, Proxmox, VMware ESXi, Hyper-V. Every one of them contains a software switch. A VM's virtual NIC is "cabled" to one of the switch's ports, and the switch has uplinks to physical NICs. Each platform has its own name for it:
 - **Linux**: the **bridge** (KVM, Proxmox \`vmbr0\`, libvirt \`virbr0\`, Docker \`docker0\`) or **Open vSwitch**.
 - **VMware**: the **vSphere Standard/Distributed Switch**.
 - **Hyper-V**: the **Hyper-V Virtual Switch**.
 
-All learn MAC addresses and can be VLAN-aware. A VM attached to the wrong port group/VLAN is as isolated as a server plugged into the wrong switch port.
+They all learn MAC addresses, and they can all be VLAN-aware. So the same mistakes are possible as with hardware: a VM attached to the wrong port group/VLAN is as isolated as a server plugged into the wrong switch port.
 
 :::practice
-Q: A VM was moved to a different port group in VMware, and now it cannot reach its old neighbours. Its configuration did not change. Why?
-A: The port group decides which **virtual switch and VLAN** the VM is cabled to. A different port group is like plugging a server into another switch port in another VLAN.
+Q: A VM was moved to a different port group in VMware, and now it can't reach its old neighbours. Its configuration did not change. Why?
+A: The port group decides which **virtual switch and VLAN** the VM is cabled to. Choosing a different port group is like plugging a server into another switch port in another VLAN.
 Q: Which Linux bridge does Docker create by default, and which one does libvirt create?
 A: **docker0** (Docker) and **virbr0** (libvirt's default NAT network).
 :::
 
 ### Why this is a troubleshooting topic
-From outside, an interface problem looks like "the server is down". Causes on the server itself:
-- The configuration names an interface that **does not exist** (renamed after a hypervisor migration, new NIC driver, cloned VM).
-- The interface is **administratively down** (\`ip link set dev X down\`, \`auto\` missing in /etc/network/interfaces) or has **no carrier** (cable, switch port shut, virtual NIC "disconnected" in the hypervisor).
-- A switch or bridge port is up but **not a member** of the bridge/VLAN, so frames go nowhere.
+Seen from outside, an interface problem looks like "the server is down". But the server may be running fine, and the cause is on the server itself:
+- The configuration names an interface that **does not exist**. This happens when it was renamed after a hypervisor migration, with a new NIC driver, or on a cloned VM.
+- The interface is **administratively down** (\`ip link set dev X down\`, or \`auto\` is missing in /etc/network/interfaces), or it has **no carrier** (the cable, a switch port that is shut, or a virtual NIC set to "disconnected" in the hypervisor).
+- A switch or bridge port is up but **not a member** of the bridge/VLAN, so its frames go nowhere.
 
 :::practice
-Q: Name three causes on the server itself that make it look "down" from the network, although it is running.
-A: The configuration names an interface that **does not exist**; the interface is **administratively down**; it has **no carrier** (cable, shut switch port, or a disconnected virtual NIC). A port that is up but not in the bridge or VLAN is a fourth.
+Q: Name three causes on the server itself that make it look "down" from the network although it is running.
+A: The configuration names an interface that **does not exist**; the interface is **administratively down**; or it has **no carrier** (cable, shut switch port, or a disconnected virtual NIC). A port that is up but not in the bridge or VLAN is a fourth.
 Q: A cloned VM boots without network. Its configuration says eth0, but \`ip -br link\` shows ens19. Which of those causes is it?
 A: The configuration names an interface that **does not exist** (the clone has a different NIC name). Update the configuration or pin the name.
 :::
 
 ### In the lab
-- **sw01** is a Linux **VLAN-aware bridge** (\`br0\`) with ports swp1–swp9: \`ip -br link\`, \`ip -d link show br0\`, \`bridge link\`, \`bridge vlan show\`, \`bridge fdb show\`. Its configuration is ifupdown2 (/etc/network/interfaces with \`bridge-ports\`, \`bridge-access\`, \`bridge-vids\`).
-- **srv01, rtr01, ws01…** are Debian VMs with emulated Intel e1000 NICs (\`ethtool -i eth0\`). They keep the classic \`eth0\` names; \`ip link\` also shows the predictable name as \`altname enp1s0\`.
-- Kernel state is readable under **/sys/class/net/** (operstate, carrier, address, mtu, speed, duplex, type, ifindex).
+Here's what you have to work with:
+- **sw01** is a Linux **VLAN-aware bridge** (\`br0\`) with ports swp1–swp9. You can inspect it with \`ip -br link\`, \`ip -d link show br0\`, \`bridge link\`, \`bridge vlan show\` and \`bridge fdb show\`. Its configuration is ifupdown2 (/etc/network/interfaces with \`bridge-ports\`, \`bridge-access\`, \`bridge-vids\`).
+- **srv01, rtr01, ws01…** are Debian VMs with emulated Intel e1000 NICs (\`ethtool -i eth0\` shows you the driver). They keep the classic \`eth0\` names, and \`ip link\` also shows the predictable name as \`altname enp1s0\`.
+- You can read the kernel's state under **/sys/class/net/** (operstate, carrier, address, mtu, speed, duplex, type, ifindex).
 - **Dummy** interfaces can be created on any host (\`ip link add dummy0 type dummy\`).
 
 > Simulated: names and indexes, admin state (UP), carrier (LOWER_UP / NO-CARRIER), operstate, MAC, MTU, VLAN sub-interfaces, dummy interfaces, the sw01 bridge (membership, \`ip link set PORT master br0\` / \`nomaster\`, VLAN filtering, MAC learning), /sys/class/net, \`ethtool\`, ifupdown failures for missing interfaces. Not simulated (shown with real command output instead): creating bridges, bonds, veth pairs or tun/tap devices, udev renaming rules, network namespaces.
@@ -67,28 +68,29 @@ A: The configuration names an interface that **does not exist** (the clone has a
 
   internals: `
 ### Anatomy of \`ip link\`
+Here's what \`ip link\` prints for one interface. Almost every word in it answers a question, so let's go through it piece by piece.
 \`\`\`
 2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
     link/ether 52:54:00:c3:00:0a brd ff:ff:ff:ff:ff:ff
     altname enp1s0
 \`\`\`
-- **2:** the **ifindex**: a number the kernel assigns when the device is created. Routes, sockets and nftables refer to interfaces by index internally.
-- **<…UP…>**: **administrative state**. The admin (or ifupdown/NetworkManager) said "up" with \`ip link set dev eth0 up\`.
-- **LOWER_UP**: the driver reports **carrier**: a cable is connected and the other end is up (for a VM: the virtual NIC is connected to a vSwitch port). When admin-up without carrier, ip shows **NO-CARRIER** and \`state DOWN\`.
-- **state UP / DOWN / UNKNOWN / LOWERLAYERDOWN**: the **operstate** (RFC 2863). UNKNOWN is normal for lo and dummy (no carrier concept). LOWERLAYERDOWN means "my parent is down" (a VLAN interface on a dead NIC).
-- **master br0** (on bridge ports): this interface is a member of br0. Its frames are switched by the bridge, and it carries no IP address itself.
+- **2:** is the **ifindex**, a number the kernel assigns when the device is created. Internally, routes, sockets and nftables refer to interfaces by index, not by name.
+- **<…UP…>** is the **administrative state**. It means the admin (or ifupdown/NetworkManager) said "up" with \`ip link set dev eth0 up\`.
+- **LOWER_UP** means the driver reports **carrier**: a cable is connected and the other end is up. For a VM, it means the virtual NIC is connected to a vSwitch port. When an interface is admin-up without carrier, ip shows **NO-CARRIER** and \`state DOWN\`.
+- **state UP / DOWN / UNKNOWN / LOWERLAYERDOWN** is the **operstate** (RFC 2863). UNKNOWN is normal for lo and dummy, because they have no concept of carrier. LOWERLAYERDOWN means "my parent is down", for example a VLAN interface on a dead NIC.
+- **master br0** (you'll see it on bridge ports) means this interface is a member of br0. Its frames are switched by the bridge, and it carries no IP address itself.
 
-So there are **three independent questions**: does the interface exist (name), is it **admin up**, does it have **carrier**? \`ip -br link\` answers all three in one line per interface.
+So there are **three independent questions** to ask about any interface: does it exist (name), is it **admin up**, and does it have **carrier**? \`ip -br link\` answers all three in one line per interface.
 
 :::practice
 Q: \`ip link\` shows \`3: eth1: <BROADCAST,MULTICAST> mtu 1500 ... state DOWN\`. Is this a cable problem?
-A: Not necessarily. **UP is missing** from the flags, so the interface is **administratively down**: nobody brought it up (or someone ran \`ip link set eth1 down\`). Bring it up first; only then does carrier (LOWER_UP) tell you anything about the cable.
+A: Not necessarily. **UP is missing** from the flags, so the interface is **administratively down**: nobody brought it up (or someone ran \`ip link set eth1 down\`). Bring it up first. Only then does carrier (LOWER_UP) tell you anything about the cable.
 Q: \`eth3.30\` shows \`state LOWERLAYERDOWN\`. Where do you look?
-A: At its **parent**, eth3: the VLAN interface is fine, but the interface below it has no link.
+A: At its **parent**, eth3. The VLAN interface is fine, but the interface below it has no link.
 :::
 
 ### /sys/class/net
-Every interface is a directory in sysfs. Scripts and monitoring read it directly:
+The kernel also exposes all of this as files. Every interface is a directory in sysfs, and scripts and monitoring tools read it directly:
 \`\`\`
 /sys/class/net/eth0/operstate   up | down | unknown | lowerlayerdown | dormant
 /sys/class/net/eth0/carrier     1 | 0      ("Invalid argument" when the interface is admin-down)
@@ -101,13 +103,13 @@ Every interface is a directory in sysfs. Scripts and monitoring read it directly
 
 :::practice
 Q: A monitoring script reads \`/sys/class/net/eth0/carrier\` and gets "Invalid argument". What does that mean?
-A: The interface is **administratively down**; carrier is only reported for interfaces that are up.
+A: The interface is **administratively down**. Carrier is only reported for interfaces that are up.
 Q: How can you tell from sysfs which bridge an interface belongs to?
-A: \`/sys/class/net/IFACE/master\` is a symlink to the bridge (or bond) it is a member of. No symlink: it is not a member.
+A: \`/sys/class/net/IFACE/master\` is a symlink to the bridge (or bond) it is a member of. If there is no symlink, it is not a member.
 :::
 
 ### Where names come from
-The kernel names NICs **eth0, eth1…** in the order drivers find them. That order is not guaranteed to be stable (two NICs, one driver loads faster: names swap), so **systemd-udevd renames** them at boot to **predictable names** derived from the hardware:
+The kernel names NICs **eth0, eth1…** in the order in which the drivers find them. The trouble is that this order isn't guaranteed to be stable. Take two NICs: if one driver loads faster on the next boot, the names swap. To get around that, **systemd-udevd renames** the NICs at boot to **predictable names** that are derived from the hardware:
 
 | Prefix | Meaning | Example |
 |---|---|---|
@@ -117,10 +119,12 @@ The kernel names NICs **eth0, eth1…** in the order drivers find them. That ord
 | p<b>s<s> | PCI **bus and slot** location | enp1s0, enp0s3 (VirtualBox), enp3s0f1 (function 1) |
 | x<MAC> | Built from the MAC address (opt-in) | enx525400c3000a |
 
-udev tries the policies in order (\`NamePolicy=\` in /usr/lib/systemd/network/99-default.link) and also records the other candidates as **alternative names** (\`altname enp1s0\`). The consequence for administrators: **the name depends on the virtual or physical hardware layout.** Moving a VM to another hypervisor, changing the NIC model (e1000 → virtio), adding a PCI card or updating firmware can change it. Configuration files that name interfaces (/etc/network/interfaces, netplan, nftables \`iifname\`, dhcpd/dhcrelay options, monitoring) then point at an interface that does not exist.
+udev tries the policies in order (\`NamePolicy=\` in /usr/lib/systemd/network/99-default.link), and it records the other candidates as **alternative names** (\`altname enp1s0\`).
 
-Ways to control names:
-- Kernel parameter \`net.ifnames=0\` (often with \`biosdevname=0\`): keep the kernel's eth0/eth1 names (common in VM templates).
+Here's the consequence for you as an administrator: **the name depends on the virtual or physical hardware layout.** Moving a VM to another hypervisor, changing the NIC model (e1000 → virtio), adding a PCI card or updating the firmware can all change it. When that happens, every configuration file that names an interface (/etc/network/interfaces, netplan, nftables \`iifname\`, dhcpd/dhcrelay options, monitoring) points at an interface that does not exist.
+
+So how do you keep control of the names? There are three ways:
+- Kernel parameter \`net.ifnames=0\` (often with \`biosdevname=0\`): this keeps the kernel's eth0/eth1 names. It's common in VM templates.
 - A systemd **.link** file that matches the MAC address and sets a name:
   \`\`\`
   # /etc/systemd/network/10-lan0.link
@@ -129,44 +133,48 @@ Ways to control names:
   [Link]
   Name=lan0
   \`\`\`
-  Pick a name outside the kernel's ethN namespace (lan0, uplink0) so it cannot collide with a kernel-assigned name; run \`update-initramfs -u\` if the initramfs brings up the network.
-- Tools that match by MAC instead of by name: netplan \`match: macaddress:\` with \`set-name:\`, NetworkManager profiles bound to a MAC.
+  Pick a name outside the kernel's ethN namespace (lan0, uplink0), so that it cannot collide with a name the kernel assigns. Run \`update-initramfs -u\` if the initramfs brings up the network.
+- Tools that match by MAC instead of by name: netplan \`match: macaddress:\` with \`set-name:\`, or NetworkManager profiles bound to a MAC.
 
 :::practice
 Q: Decode these predictable names: \`eno1\`, \`ens192\`, \`enp3s0f1\`.
 A: **eno1**: Ethernet, onboard device 1 (from firmware). **ens192**: Ethernet in PCI Express hot-plug slot 192 (typical for VMware vmxnet3). **enp3s0f1**: Ethernet on PCI bus 3, slot 0, function 1.
-Q: You want a NIC to always be called \`uplink0\`, whatever the hardware layout. How?
-A: A systemd **.link** file in /etc/systemd/network/ that matches the NIC's **MAC address** and sets \`Name=uplink0\` (and update the initramfs if it brings up the network).
+Q: You want a NIC to always be called \`uplink0\`, whatever the hardware layout. How do you do it?
+A: Write a systemd **.link** file in /etc/systemd/network/ that matches the NIC's **MAC address** and sets \`Name=uplink0\` (and update the initramfs if it brings up the network).
 :::
 
 ### ifupdown and missing interfaces
-At boot, \`networking.service\` runs \`ifup -a\` for every \`auto\` stanza (and \`allow-hotplug\` stanzas are brought up by udev when the device appears). If a stanza names a device that does not exist, ifup prints **Cannot find device "eth0"**, the unit ends **failed**, and the real NIC stays down: unconfigured, no address, no routes. From the network the host looks powered off.
+Now let's see what a wrong name does at boot. \`networking.service\` runs \`ifup -a\` for every \`auto\` stanza (\`allow-hotplug\` stanzas are different: udev brings those up when the device appears).
+
+What if a stanza names a device that does not exist? ifup prints **Cannot find device "eth0"**, the unit ends up **failed**, and the real NIC stays down: unconfigured, no address, no routes. From the network, the host looks as if it's powered off.
 
 :::practice
-Q: After a VM was moved, \`journalctl -u networking -b\` shows \`Cannot find device "ens18"\`, and \`ip -br link\` lists \`lo\` and \`enp6s18\`. What is the state of the network, and what do you change?
+Q: After a VM was moved, \`journalctl -u networking -b\` shows \`Cannot find device "ens18"\`, and \`ip -br link\` lists \`lo\` and \`enp6s18\`. What state is the network in, and what do you change?
 A: The real NIC (enp6s18) is **down with no address**, because the configuration names a device that no longer exists. Change ens18 to enp6s18 in /etc/network/interfaces (and anywhere else that names it), then restart networking from the console.
-Q: Which keyword in /etc/network/interfaces brings an interface up at boot, and which brings it up when the device appears?
+Q: Which keyword in /etc/network/interfaces brings an interface up at boot, and which one brings it up when the device appears?
 A: \`auto\` (brought up by \`ifup -a\` at boot) and \`allow-hotplug\` (brought up by udev when the device appears).
 :::
 
 ### Linux bridges: a switch in the kernel
-A bridge (\`ip link add br0 type bridge\`, or \`bridge-ports\` in /etc/network/interfaces) has **ports** (\`ip link set swp6 master br0\`). It behaves like a switch:
-- **Learning**: it records source MAC → port in the forwarding database (\`bridge fdb show\`), entries age out after 300 s.
-- **Forwarding**: known unicast to one port; broadcast and unknown unicast **flooded** to all ports in the VLAN.
-- **VLAN filtering** (\`vlan_filtering 1\`, ifupdown2 \`bridge-vlan-aware yes\`): each port has a **PVID** (untagged frames belong to it) and a list of allowed VLANs (\`bridge vlan show\`). Access port = one VLAN, PVID, egress untagged; trunk = several VLANs, tagged.
-- **STP** (\`stp_state 1\`): ports go through listening/learning before forwarding to avoid loops.
-- The bridge device itself (br0) is the "switch's management interface": it can carry an IP address (that is how a KVM host keeps its own address once eth0 is a bridge port).
+You create a bridge with \`ip link add br0 type bridge\`, or with \`bridge-ports\` in /etc/network/interfaces. You then give it **ports** (\`ip link set swp6 master br0\`). From there on it behaves like a switch:
+- **Learning**: it records source MAC → port in the forwarding database (\`bridge fdb show\`). Entries age out after 300 s.
+- **Forwarding**: known unicast goes to one port. Broadcast and unknown unicast are **flooded** to all ports in the VLAN.
+- **VLAN filtering** (\`vlan_filtering 1\`, ifupdown2 \`bridge-vlan-aware yes\`): each port has a **PVID** (untagged frames belong to it) and a list of allowed VLANs (\`bridge vlan show\`). An access port is one VLAN, which is the PVID, with egress untagged. A trunk is several VLANs, tagged.
+- **STP** (\`stp_state 1\`): ports go through listening/learning before forwarding, which avoids loops.
+- The bridge device itself (br0) is the "switch's management interface". It can carry an IP address, and that's how a KVM host keeps its own address once eth0 is a bridge port.
 
-A port that is **not a member** of the bridge (missing from \`bridge-ports\`, removed with \`ip link set swp6 nomaster\`) still has carrier, so the LED is green and the server sees LOWER_UP, but the bridge never forwards its frames. ARP fails in both directions. \`bridge link\` lists only members; \`ip -d link show swp6\` without \`master br0\` / \`bridge_slave\` gives it away.
+There's one failure here that fools people. A port that is **not a member** of the bridge (missing from \`bridge-ports\`, or removed with \`ip link set swp6 nomaster\`) still has carrier. So the LED is green and the server sees LOWER_UP, but the bridge never forwards its frames, and ARP fails in both directions. How do you spot it? \`bridge link\` lists only members, and \`ip -d link show swp6\` without \`master br0\` / \`bridge_slave\` gives it away.
 
 :::practice
-Q: A server's link LED is green and it shows LOWER_UP, but it cannot ARP its gateway. On the switch, \`bridge link\` does not list its port. What is wrong?
-A: The port has carrier but is **not a member of the bridge**, so the bridge never forwards its frames. Add it to \`bridge-ports\` (and run \`ifreload -a\`).
-Q: A KVM host turned eth0 into a bridge port of br0. Where must the host's own IP address now be configured?
+Q: A server's link LED is green and it shows LOWER_UP, but it can't ARP its gateway. On the switch, \`bridge link\` does not list its port. What is wrong?
+A: The port has carrier but it is **not a member of the bridge**, so the bridge never forwards its frames. Add it to \`bridge-ports\` (and run \`ifreload -a\`).
+Q: A KVM host turned eth0 into a bridge port of br0. Where must the host's own IP address be configured now?
 A: On **br0**, the bridge device. A bridge port carries no IP address itself.
 :::
 
 ### Hypervisor virtual switches
+The other platforms do the same job with different names. This table shows, for each one, what the switch is called, how you attach a VM to it, and how it handles VLANs:
+
 | Platform | Switch | Attaching a VM | VLANs |
 |---|---|---|---|
 | VMware vSphere | vSphere Standard Switch (per host), Distributed Switch (vCenter) | VM NIC → **port group** | Port group VLAN ID (VST: 1–4094; 0 = untagged; 4095 = pass tags to the guest) |
@@ -176,23 +184,28 @@ A: On **br0**, the bridge device. A bridge port carries no IP address itself.
 | VirtualBox | NAT, NAT Network, **Bridged** (to a host NIC), **Host-only**, Internal | Per VM adapter mode | Bridged passes tags from the guest |
 | Docker | **docker0** bridge 172.17.0.0/16; each container gets a **veth pair** (one end in the container as eth0, the other on docker0) | \`docker network connect\` | User-defined networks = separate bridges |
 
-Security settings matter on virtual switches too: VMware's **Promiscuous mode**, **MAC address changes** and **Forged transmits** (all Reject by default on Distributed Switches) block nested virtualization, bridges inside VMs and some clustering software until they are allowed on that port group.
+Security settings matter on virtual switches too. VMware has three: **Promiscuous mode**, **MAC address changes** and **Forged transmits** (all Reject by default on Distributed Switches). Until you allow them on that port group, they block nested virtualization, bridges inside VMs and some clustering software.
 
 :::practice
-Q: A Hyper-V VM must reach only other VMs, not even the host. Which virtual switch type do you use?
+Q: A Hyper-V VM must reach only other VMs, and not even the host. Which virtual switch type do you use?
 A: **Private**. (Internal = VMs and host; External = VMs, host and the physical network.)
 Q: In VMware, a port group has VLAN ID 4095. What does the VM see?
-A: The **tagged frames** themselves: the port group passes VLAN tags through to the guest, which must handle them with its own sub-interfaces.
+A: The **tagged frames** themselves. The port group passes VLAN tags through to the guest, and the guest must handle them with its own sub-interfaces.
 :::
 
 ### Bonding (link aggregation)
-A **bond** combines NICs: \`mode active-backup\` (1) = one active, failover on carrier loss, needs nothing from the switch; \`mode 802.3ad\` (4) = **LACP**, both links active, the switch ports must be in a matching **port-channel / LAG**; balance-alb (6) and others exist for special cases. \`cat /proc/net/bonding/bond0\` shows the mode, the active slave and the MII status of each link. For 802.3ad it also shows the **partner**: the switch that answered LACP. \`Partner Mac Address: 00:00:00:00:00:00\` while the links are up means no switch is speaking LACP on those ports, so the bond does not aggregate: the switch ports need a matching LACP port-channel (or use active-backup). Hyper-V uses Switch Embedded Teaming (SET), VMware NIC teaming policies on the vSwitch.
+A **bond** combines NICs so that they act as one. How it does that depends on the mode:
+- \`mode active-backup\` (1) = one link is active, with failover on carrier loss. It needs nothing from the switch.
+- \`mode 802.3ad\` (4) = **LACP**. Both links are active, and the switch ports must be in a matching **port-channel / LAG**.
+- balance-alb (6) and others exist for special cases.
+
+To see what a bond is doing, run \`cat /proc/net/bonding/bond0\`. It shows the mode, the active slave and the MII status of each link. For 802.3ad it also shows the **partner**, which is the switch that answered LACP. If you see \`Partner Mac Address: 00:00:00:00:00:00\` while the links are up, no switch is speaking LACP on those ports, so the bond does not aggregate. The fix is on the switch: its ports need a matching LACP port-channel (or you use active-backup). Hyper-V uses Switch Embedded Teaming (SET), and VMware uses NIC teaming policies on the vSwitch.
 
 :::practice
-Q: Your switch does not support LACP, but you still want a server to survive the loss of one cable. Which bond mode?
-A: **active-backup** (mode 1): one link is active, the other takes over on carrier loss, and it needs nothing from the switch.
+Q: Your switch does not support LACP, but you still want a server to survive the loss of one cable. Which bond mode do you choose?
+A: **active-backup** (mode 1). One link is active, the other takes over on carrier loss, and it needs nothing from the switch.
 Q: Where do you look to see which link of a bond is currently active?
-A: \`cat /proc/net/bonding/bond0\`: it shows the mode, the currently active slave and the MII status of each link.
+A: \`cat /proc/net/bonding/bond0\`. It shows the mode, the currently active slave and the MII status of each link.
 :::
 
 `,
@@ -260,7 +273,7 @@ A: \`cat /proc/net/bonding/bond0\`: it shows the mode, the currently active slav
   ],
 
   configIntro: `
-Interfaces are configured by exactly **one** network stack per host. Find out which before editing anything: ifupdown (/etc/network/interfaces, Debian servers and the lab), netplan (Ubuntu), NetworkManager (desktops, RHEL), systemd-networkd. Two stacks managing the same NIC fight each other.
+Interfaces are configured by exactly **one** network stack per host. Find out which one it is before you edit anything: ifupdown (/etc/network/interfaces, Debian servers and the lab), netplan (Ubuntu), NetworkManager (desktops, RHEL), or systemd-networkd. Why does it matter? Two stacks managing the same NIC fight each other.
 `,
 
   configFiles: [
@@ -300,19 +313,19 @@ Interfaces are configured by exactly **one** network stack per host. Find out wh
 
   troubleshootingIntro: `
 ### Work from the bottom up, on both ends of the link
-Each check below depends on the one before it: an interface that does not exist cannot be up, one that is down cannot have a link, and so on. Stop at the first check that fails.
+Each check below depends on the one before it. An interface that doesn't exist can't be up, one that is down can't have a link, and so on. So go in order, and stop at the first check that fails.
 
-1. **Does the interface exist?** Run \`ip -br link\`. The name used in the configuration must appear in this list. After a VM migration or a driver change, eth0 may have become ens18, and a configuration for "eth0" then does nothing.
-2. **Is it switched on (administratively up)?** Look for \`UP\` in the flags. If it is missing: the interface has no \`auto\` line, \`ifup\` failed at boot (\`systemctl status networking\`), or someone ran \`ip link set … down\`.
-3. **Does it have a link (carrier)?** Look for \`LOWER_UP\`, or run \`cat /sys/class/net/X/carrier\` (1 = link). NO-CARRIER means a cable problem, a disabled switch port, a VM NIC set to "disconnected" in the hypervisor, or the wrong virtual switch uplink.
-4. **Does it have its address and routes?** \`ip -br addr\` and \`ip route\`.
-5. **Can it reach its neighbour?** Ping the gateway, then look at \`ip neigh\`. **FAILED** while both sides have carrier means the layer-2 path between them is broken: wrong VLAN, port not in the bridge, or the wrong port group on the virtual switch.
-6. **Check the switch or bridge side too:** \`bridge link\` (is the port a member?), \`bridge vlan show\` (is it in the right VLAN?), \`bridge fdb show\` (has the switch learned the server's MAC address on that port?).
+1. **Does the interface exist?** Run \`ip -br link\`. The name used in the configuration must appear in this list. After a VM migration or a driver change, eth0 may have become ens18, and then a configuration for "eth0" does nothing.
+2. **Is it switched on (administratively up)?** Look for \`UP\` in the flags. If it's missing, there are three possibilities: the interface has no \`auto\` line, \`ifup\` failed at boot (\`systemctl status networking\`), or someone ran \`ip link set … down\`.
+3. **Does it have a link (carrier)?** Look for \`LOWER_UP\`, or run \`cat /sys/class/net/X/carrier\` (1 = link). If you see NO-CARRIER instead, there's no link, and the cause is usually a cable problem, a disabled switch port, a VM NIC set to "disconnected" in the hypervisor, or the wrong virtual switch uplink.
+4. **Does it have its address and routes?** Check with \`ip -br addr\` and \`ip route\`.
+5. **Can it reach its neighbour?** Ping the gateway, then look at \`ip neigh\`. If you see **FAILED** while both sides have carrier, the layer-2 path between them is broken: wrong VLAN, port not in the bridge, or the wrong port group on the virtual switch.
+6. **Check the switch or bridge side too:** \`bridge link\` (is the port a member?), \`bridge vlan show\` (is it in the right VLAN?), \`bridge fdb show\` (has the switch learned the server's MAC address on that port?). These tell you whether the other end of the link is set up to carry your traffic.
 
 :::practice
-Q: \`ip -br link\` shows eth0 UP with LOWER_UP, \`ip -br addr\` shows the right address, but the gateway is FAILED in \`ip neigh\`, and the router's side also has carrier. Which layer is left?
+Q: \`ip -br link\` shows eth0 UP with LOWER_UP and \`ip -br addr\` shows the right address, but the gateway is FAILED in \`ip neigh\`, and the router's side also has carrier. Which layer is left?
 A: The **layer-2 path** between them: wrong VLAN, a port missing from the bridge, or the wrong port group. Check the switch side with \`bridge link\`, \`bridge vlan show\` and \`bridge fdb show\`.
-Q: An interface shows NO-CARRIER on a VM. Name two places outside the VM to check.
+Q: An interface on a VM shows NO-CARRIER. Name two places outside the VM to check.
 A: The VM's virtual NIC setting in the hypervisor (**"Connected"** unticked) and the **virtual switch uplink** (or the physical switch port behind it).
 :::
 

@@ -196,7 +196,7 @@ export const NETOPS_LESSON: Lesson = {
   moduleId: 'A',
   title: 'Network configuration and recovery',
   level: 'intermediate',
-  summary: 'Investigate a host\'s network from the physical interface up to the application, find out which network manager owns the configuration, and change it without locking yourself out.',
+  summary: 'You\'ll investigate a host\'s network from the physical interface up to the application, find out which network manager owns the configuration, and learn to change it without locking yourself out.',
   concepts: ['net.ops', 'net.routing', 'net.arp', 'net.cidr', 'net.dhcp', 'dns.resolution', 'ops.recovery', 'svc.systemd'],
   mode: 'simulated',
   guide: NETOPS_GUIDE,
@@ -204,7 +204,7 @@ export const NETOPS_LESSON: Lesson = {
 
   what: `
 
-Host networking is a stack of separate pieces of state, each checked with one command:
+Host networking isn't one single thing. It's a stack of separate pieces of state, and you can check each piece with one command:
 
 | Layer | Question | Linux | Windows |
 |---|---|---|---|
@@ -217,24 +217,27 @@ Host networking is a stack of separate pieces of state, each checked with one co
 | Port | Does the service answer? | \`nc -zv\`, \`curl\`, \`ss -tlnp\` (server) | \`Test-NetConnection -Port\` |
 | Firewall | Is something dropping it? | \`nft list ruleset\`, \`tcpdump\` | \`Get-NetFirewallRule\` |
 
-**Stop at the first layer that fails.** Each layer depends on the ones above it in this table: without a default route, DNS, SSH and HTTP fail too, and fixing them changes nothing. The checks come from [IP networking](#/lesson/ipnet/troubleshoot), [Transport and DNS](#/lesson/transport/troubleshoot), [interfaces](#/lesson/netif/troubleshoot) and [DHCP](#/lesson/dhcp/troubleshoot).
+**Stop at the first layer that fails.** Why stop there? Because each layer depends on the ones above it in this table. If there's no default route, then DNS, SSH and HTTP fail too, and fixing them changes nothing. The checks themselves come from these lessons: [IP networking](#/lesson/ipnet/troubleshoot), [Transport and DNS](#/lesson/transport/troubleshoot), [interfaces](#/lesson/netif/troubleshoot) and [DHCP](#/lesson/dhcp/troubleshoot).
 `,
 
   internals: `
 ### Three kinds of state
+When you work on a host's network, you're always dealing with three different things, and it helps to keep them apart:
 1. **Configuration** on disk: /etc/network/interfaces, /etc/netplan/*.yaml, NM keyfiles, /etc/resolv.conf, /etc/sysctl.d/.
-2. **Live kernel state**: interfaces, addresses, routes, neighbour cache, sysctls. This is what \`ip\` shows and what packets use.
-3. **The manager** that turns 1 into 2: once at boot (ifupdown), or continuously (NetworkManager, systemd-networkd).
+2. **Live kernel state**: interfaces, addresses, routes, neighbour cache, sysctls. This is what \`ip\` shows you, and it's what packets actually use.
+3. **The manager** that turns 1 into 2. It does that either once at boot (ifupdown), or continuously (NetworkManager, systemd-networkd).
 
-Most "mysterious" network faults are a mismatch between 1 and 2: a runtime change that was never saved (lost at reboot), or a saved change that was never applied (works only after the next reboot). \`ip link set eth0 down\` followed by \`up\` shows this nicely in the lab: the kernel deletes the default route when the link goes down, and bringing the link up does not restore it; only \`systemctl restart networking\` (re-reading the file) does.
+Most "mysterious" network faults turn out to be a mismatch between 1 and 2. Either someone made a runtime change and never saved it, so it's lost at reboot. Or someone saved a change and never applied it, so it works only after the next reboot.
+
+You can see this nicely in the lab. Run \`ip link set eth0 down\` and then \`up\`. When the link goes down, the kernel deletes the default route, and bringing the link back up doesn't restore it. Only \`systemctl restart networking\` does, because that's what re-reads the file.
 
 :::practice
 Q: An admin added a static route with \`ip route add 10.0.50.0/24 via 10.0.10.1\` on Friday. On Monday after patching, the route is gone. Which kind of state did they change, and what should they have changed?
-A: Only the **live kernel state**. The reboot rebuilt it from the **configuration on disk**, which never had the route. Add it to the manager's configuration (for example a \`up ip route add …\` line or a \`routes:\` entry in netplan).
+A: They changed only the **live kernel state**. The reboot rebuilt that state from the **configuration on disk**, and the route was never in there. It should have gone into the manager's configuration (for example a \`up ip route add …\` line or a \`routes:\` entry in netplan).
 Q: You fixed the gateway in /etc/network/interfaces, but \`ip route\` still shows the old one. Which kind of mismatch is this, and what applies the file?
-A: A saved change that was **never applied**. ifupdown reads the file only when told to: \`ifdown eth0 && ifup eth0\` or \`systemctl restart networking\` (from the console if you are connected over that interface).
+A: This is a saved change that was **never applied**. ifupdown reads the file only when you tell it to: \`ifdown eth0 && ifup eth0\` or \`systemctl restart networking\` (from the console if you are connected over that interface).
 Q: Which command shows you the live default route, and which file holds the saved one on the Debian lab hosts?
-A: \`ip route\` shows the live state; **/etc/network/interfaces** (the \`gateway\` line) holds the saved configuration.
+A: \`ip route\` shows you the live state. The saved configuration is in **/etc/network/interfaces** (the \`gateway\` line).
 :::
 
 `,
@@ -318,11 +321,12 @@ A: \`ip route\` shows the live state; **/etc/network/interfaces** (the \`gateway
   ],
 
   configIntro: `
-Each manager has its own configuration format, and only the active one's files matter. The directives below are the ones that cause most network outages; "compiled default" is the behaviour when the setting is absent.
+Each manager has its own configuration format, and only the files of the active one matter. The directives below are the ones that cause most network outages. Where you see "compiled default", that's the behaviour you get when the setting is absent.
 
-> Validate before applying: \`netplan generate\` (YAML), \`nmcli connection show <name>\` (what NM will apply), \`ifup --no-act eth0\` (ifupdown dry run), and always keep the previous file.
+> Validate before you apply anything: \`netplan generate\` (YAML), \`nmcli connection show <name>\` (what NM will apply), \`ifup --no-act eth0\` (ifupdown dry run). And always keep the previous file, so you have something to go back to.
 
 ### DNS: which resolver to touch
+Before you change any DNS setting, look at /etc/resolv.conf. How it looks tells you who owns DNS on this host, and that decides where your change has to go:
 | How /etc/resolv.conf looks | Who owns DNS | How to change it | What to restart |
 |---|---|---|---|
 | Symlink to \`../run/systemd/resolve/stub-resolv.conf\`, \`nameserver 127.0.0.53\` | systemd-resolved (Ubuntu) | Netplan \`nameservers:\` / networkd \`DNS=\`; check with \`resolvectl status\` | \`netplan apply\`; \`resolvectl flush-caches\` for stale answers |
@@ -330,7 +334,7 @@ Each manager has its own configuration format, and only the active one's files m
 | Regular file on a DHCP client (ws02) | dhclient (DHCP option 6) | Fix the DHCP server's \`option domain-name-servers\` | \`dhclient -v eth0\` to renew |
 | Regular static file (ws01, srv01) | Nobody | Edit /etc/resolv.conf directly | Nothing: glibc re-reads it |
 
-Representative \`resolvectl status\` (Ubuntu 24.04):
+Here's a representative \`resolvectl status\` (Ubuntu 24.04):
 \`\`\`
 Global
          Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
@@ -343,13 +347,13 @@ Current DNS Server: 10.0.10.53
        DNS Servers: 10.0.10.53
         DNS Domain: corp.lab
 \`\`\`
-With resolved, \`dig\` against 127.0.0.53 tests the stub; \`dig @10.0.10.53\` tests the real server. Windows: \`ipconfig /all\` (DNS Servers), \`Resolve-DnsName\`, \`ipconfig /flushdns\`, \`Set-DnsClientServerAddress\`.
+Notice that with resolved there are two things you can test. \`dig\` against 127.0.0.53 tests the stub, and \`dig @10.0.10.53\` tests the real server. On Windows, the tools are \`ipconfig /all\` (look at DNS Servers), \`Resolve-DnsName\`, \`ipconfig /flushdns\` and \`Set-DnsClientServerAddress\`.
 
 :::practice
 Q: On an Ubuntu server, /etc/resolv.conf is a symlink to stub-resolv.conf and says \`nameserver 127.0.0.53\`. Where do you change the real DNS server?
-A: In the **netplan YAML** (\`nameservers: addresses:\`), then \`netplan apply\`. Check the result with \`resolvectl status\`.
+A: You change it in the **netplan YAML** (\`nameservers: addresses:\`), then run \`netplan apply\`. Check the result with \`resolvectl status\`.
 Q: A DHCP client (like ws02) has the wrong DNS server in a regular /etc/resolv.conf file. Why is editing that file not the fix?
-A: dhclient **rewrites** it at every renewal. Fix the DHCP server's \`option domain-name-servers\`, then renew the lease.
+A: Because dhclient **rewrites** that file at every renewal, so your edit doesn't last. Fix the DHCP server's \`option domain-name-servers\`, then renew the lease.
 :::
 
 `,
@@ -404,36 +408,38 @@ A: dhclient **rewrites** it at every renewal. Fix the DHCP server's \`option dom
 
   operateIntro: `
 ### Before you restart anything: who manages this host?
-Every fix must go into the configuration of the manager that is actually running, otherwise it is overwritten or ignored. Check:
+Every fix has to go into the configuration of the manager that is actually running. If you put it anywhere else, it gets overwritten or ignored. So how do you find out which manager that is? Check these:
 - \`systemctl status NetworkManager systemd-networkd networking\`: which one is active?
-- \`ls /etc/netplan\`: YAML here means Netplan generates the real config (Ubuntu).
-- \`nmcli general status\` / \`nmcli device status\`: NetworkManager's view.
-- \`networkctl list\`: SETUP "configured" = networkd manages the link; "unmanaged" = it does not.
-- \`/etc/network/interfaces\` with \`auto\`/\`iface\` stanzas and \`networking.service\` active: ifupdown (the lab).
+- \`ls /etc/netplan\`: if there's YAML here, Netplan generates the real config (Ubuntu).
+- \`nmcli general status\` / \`nmcli device status\`: this is NetworkManager's view.
+- \`networkctl list\`: SETUP "configured" means networkd manages the link, and "unmanaged" means it does not.
+- \`/etc/network/interfaces\` with \`auto\`/\`iface\` stanzas and \`networking.service\` active: that's ifupdown (the lab).
 
-In the lab, ws01 answers: "Unit NetworkManager.service could not be found.", "Unit systemd-networkd.service could not be found.", \`networking.service\` active (exited), and no /etc/netplan. So: **ifupdown**, configured in /etc/network/interfaces.
+Here's what ws01 answers in the lab: "Unit NetworkManager.service could not be found.", "Unit systemd-networkd.service could not be found.", \`networking.service\` active (exited), and no /etc/netplan. Put those together and the answer is **ifupdown**, configured in /etc/network/interfaces.
 
-> **Remote sessions.** Re-applying an interface, restarting a network manager, releasing a DHCP lease or restarting an adapter on Windows all **disconnect sessions over that interface**. If the new configuration is wrong, you will not get back in. Have a console (hypervisor, IPMI/iLO/iDRAC, serial) or a scheduled rollback ready before you start.
+> **Remote sessions.** Re-applying an interface, restarting a network manager, releasing a DHCP lease or restarting an adapter on Windows all **disconnect sessions over that interface**. And if the new configuration is wrong, you won't get back in. So before you start, have a console ready (hypervisor, IPMI/iLO/iDRAC, serial) or a scheduled rollback.
 
 :::practice
 Q: \`systemctl status NetworkManager\` shows active, /etc/netplan is empty, and networking.service is not found. Which tool do you use to change the address?
-A: **nmcli** (NetworkManager): edit the connection profile, then bring it up.
+A: You use **nmcli** (NetworkManager): edit the connection profile, then bring it up.
 Q: \`networkctl list\` shows your main NIC as "unmanaged". What does that tell you about systemd-networkd?
-A: networkd is **not** managing that link (no .network file matches it, or another manager is in charge), so networkd configuration will not change it.
+A: It tells you networkd is **not** managing that link (no .network file matches it, or another manager is in charge). So changing networkd's configuration will not change that link.
 :::
 
 ### Procedures per network manager
+Each manager has its own way to inspect and re-apply. Let's take them one at a time.
+
 **ifupdown (Debian, the lab)**
-- Inspect: \`systemctl status networking\`, \`cat /etc/network/interfaces\`, \`journalctl -u networking -b\`.
-- Re-apply one interface: \`sudo ifdown eth0 && sudo ifup eth0\` (bring it down **before** editing the stanza if you change addresses, because ifdown removes what the file says now).
-- Re-apply all: \`sudo systemctl restart networking\` (= \`ifdown -a\` + \`ifup -a\`). ifupdown2 (sw01) has \`ifreload -a\`, which only applies differences.
-- Risk: the restart briefly removes every address and route; on a remote server with a broken file you stay locked out.
+- To inspect: \`systemctl status networking\`, \`cat /etc/network/interfaces\`, \`journalctl -u networking -b\`.
+- To re-apply one interface: \`sudo ifdown eth0 && sudo ifup eth0\`. If you're changing addresses, bring the interface down **before** you edit the stanza, because ifdown removes what the file says now.
+- To re-apply all: \`sudo systemctl restart networking\` (= \`ifdown -a\` + \`ifup -a\`). ifupdown2 (sw01) has \`ifreload -a\`, which applies only the differences.
+- The risk: the restart briefly removes every address and route. On a remote server with a broken file, that means you stay locked out.
 
 **systemd-networkd**
-- Inspect: \`systemctl status systemd-networkd\`, \`networkctl list\`, \`networkctl status ens18\`.
-- Re-apply: \`sudo networkctl reload\` (re-read files), \`sudo networkctl reconfigure ens18\` (one link), \`sudo systemctl restart systemd-networkd\` (all links).
+- To inspect: \`systemctl status systemd-networkd\`, \`networkctl list\`, \`networkctl status ens18\`.
+- To re-apply: \`sudo networkctl reload\` (re-reads the files), \`sudo networkctl reconfigure ens18\` (one link), \`sudo systemctl restart systemd-networkd\` (all links).
 
-Representative output (Ubuntu 24.04 server):
+Here's some representative output (Ubuntu 24.04 server):
 \`\`\`
 $ networkctl list
 IDX LINK  TYPE     OPERATIONAL SETUP
@@ -442,10 +448,10 @@ IDX LINK  TYPE     OPERATIONAL SETUP
 
 2 links listed.
 \`\`\`
-"routable/configured" is healthy. "degraded" = only link-local addresses; "no-carrier" = no link; "configuring" stuck = waiting for DHCP; "unmanaged" on your main NIC = networkd is not the manager (or no .network file matches).
+What you want to see is "routable/configured": that's healthy. The other states each tell you something. "degraded" means the link has only link-local addresses. "no-carrier" means there's no link. "configuring" that stays stuck means it's waiting for DHCP. And "unmanaged" on your main NIC means networkd is not the manager (or no .network file matches).
 
 **Netplan (Ubuntu)**
-Netplan is a **generator**, not a daemon: it reads \`/etc/netplan/*.yaml\` and writes networkd files to \`/run/systemd/network/\` (or NetworkManager profiles to \`/run/NetworkManager/system-connections/\`).
+Netplan is a **generator**, not a daemon. It reads \`/etc/netplan/*.yaml\` and writes networkd files to \`/run/systemd/network/\` (or NetworkManager profiles to \`/run/NetworkManager/system-connections/\`). Here's what one of those YAML files looks like:
 \`\`\`
 # /etc/netplan/50-cloud-init.yaml (Ubuntu 24.04, mode 0600)
 network:
@@ -461,17 +467,17 @@ network:
         addresses: [10.0.10.53]
         search: [corp.lab]
 \`\`\`
-- \`sudo netplan get\`: merged configuration of all YAML files.
-- \`sudo netplan generate\`: validate and generate only; YAML errors are reported with file, line and column.
-- \`sudo netplan try\`: apply, then **revert automatically after 120 s** unless you press ENTER. This is the safe way to change a remote server's network: if you lose the connection, you simply wait two minutes.
-- \`sudo netplan apply\`: apply permanently. Interfaces whose config changed are re-applied; if that is the interface you are connected through and the new config is wrong, your session is gone with no rollback.
+- \`sudo netplan get\`: shows you the merged configuration of all the YAML files.
+- \`sudo netplan generate\`: validates and generates only. If there's a YAML error, it's reported with file, line and column.
+- \`sudo netplan try\`: applies the change, then **reverts automatically after 120 s** unless you press ENTER. This is the safe way to change a remote server's network. If you lose the connection, you wait two minutes and the old configuration is back.
+- \`sudo netplan apply\`: applies permanently. Any interface whose config changed is re-applied. If that's the interface you're connected through and the new config is wrong, your session is gone and there's no rollback.
 
 **NetworkManager (RHEL 9, desktops)**
-- Inspect: \`systemctl status NetworkManager\`, \`nmcli general status\`, \`nmcli device status\`, \`nmcli connection show\`.
-- Change: \`sudo nmcli connection modify "ens18" ipv4.addresses 10.0.20.10/24 ipv4.gateway 10.0.20.1 ipv4.dns 10.0.10.53 ipv4.method manual\`, then \`sudo nmcli connection up "ens18"\`.
-- Reconnect: \`sudo nmcli connection down "ens18" && sudo nmcli connection up "ens18"\` (disconnects!); \`sudo systemctl restart NetworkManager\` re-reads everything and normally keeps active connections.
+- To inspect: \`systemctl status NetworkManager\`, \`nmcli general status\`, \`nmcli device status\`, \`nmcli connection show\`.
+- To change a profile: \`sudo nmcli connection modify "ens18" ipv4.addresses 10.0.20.10/24 ipv4.gateway 10.0.20.1 ipv4.dns 10.0.10.53 ipv4.method manual\`, then \`sudo nmcli connection up "ens18"\`.
+- To reconnect: \`sudo nmcli connection down "ens18" && sudo nmcli connection up "ens18"\` (careful, this one disconnects you). \`sudo systemctl restart NetworkManager\` re-reads everything and normally keeps active connections.
 
-Representative output (RHEL 9.4):
+Here's some representative output (RHEL 9.4):
 \`\`\`
 $ nmcli general status
 STATE      CONNECTIVITY  WIFI-HW  WIFI     WWAN-HW  WWAN
@@ -481,70 +487,76 @@ DEVICE  TYPE      STATE                   CONNECTION
 ens18   ethernet  connected               ens18
 lo      loopback  connected (externally)  lo
 \`\`\`
-Abnormal: STATE \`disconnected\` or \`connecting (getting IP configuration)\` (DHCP not answering), a device "unmanaged" (NM ignores it), CONNECTIVITY \`limited\` (no route to the Internet check host).
+What would look abnormal here? STATE \`disconnected\` or \`connecting (getting IP configuration)\` (DHCP isn't answering), a device shown as "unmanaged" (NM ignores it), or CONNECTIVITY \`limited\` (no route to the Internet check host).
 
-> Restarting the network is never the fix for "DNS does not resolve" or "the website is down": find the failing layer first.
+> Restarting the network is never the fix for "DNS does not resolve" or "the website is down". Find the failing layer first.
 
 :::practice
 Q: You changed the address in a netplan file on a remote server over SSH. Which command applies it with an automatic rollback?
-A: \`sudo netplan try\`: it reverts after 120 seconds unless you confirm.
+A: \`sudo netplan try\`. It reverts after 120 seconds unless you confirm.
 Q: On a Debian ifupdown host you want to change eth0's address. Why should you run \`ifdown eth0\` **before** editing the stanza?
-A: ifdown removes what the **file says now**. If you edit first, ifdown tries to remove the new address, and the old one stays configured.
+A: Because ifdown removes what the **file says now**. If you edit first, ifdown tries to remove the new address, and the old one stays configured.
 :::
 
 ### Safe recovery for remote servers
-- **Out-of-band access first**: hypervisor console (Proxmox/VMware/Hyper-V), IPMI/iLO/iDRAC remote console, serial console, cloud provider serial console. Test it *before* the change.
+On a remote server, a network change can cut off the very session you're working in. So you prepare your way back in before you change anything:
+- **Out-of-band access first**: that means a hypervisor console (Proxmox/VMware/Hyper-V), an IPMI/iLO/iDRAC remote console, a serial console, or a cloud provider serial console. Test it *before* the change.
 - **Keep a known-good copy**: \`sudo cp -a /etc/network/interfaces /root/interfaces.good\` (or the netplan YAML / NM keyfile).
-- **Scheduled rollback**: arm a timer that restores the good copy unless you cancel it:
+- **Scheduled rollback**: arm a timer that restores the good copy unless you cancel it. If the change locks you out, the timer puts the old file back for you:
 \`\`\`
 sudo systemd-run --on-active=5min --unit=net-rollback \\
   /bin/sh -c 'cp /root/interfaces.good /etc/network/interfaces; systemctl restart networking'
 # change and test; if you can still log in:
 sudo systemctl stop net-rollback.timer
 \`\`\`
-With \`at\`: \`echo 'cp /root/interfaces.good /etc/network/interfaces; systemctl restart networking' | sudo at now + 5 minutes\`, cancel with \`sudo atrm <job>\`.
-- **Use the tool's own safety net**: \`netplan try\`; on NetworkManager, \`nmcli connection modify\` + \`nmcli connection up\` (a failed activation leaves the device disconnected, so pair it with a rollback timer too).
+You can do the same with \`at\`: \`echo 'cp /root/interfaces.good /etc/network/interfaces; systemctl restart networking' | sudo at now + 5 minutes\`, and cancel it with \`sudo atrm <job>\`.
+- **Use the tool's own safety net**: \`netplan try\`; on NetworkManager, \`nmcli connection modify\` + \`nmcli connection up\`. A failed activation leaves the device disconnected, so pair it with a rollback timer too.
 - **Change one thing at a time, test from a second session**, and keep the first session open until the new one works.
 
 :::practice
 Q: Before changing the only network interface of a remote server, what two safety nets do you set up?
-A: **Out-of-band access** (hypervisor or iLO console, tested beforehand) and an automatic **rollback** (a \`systemd-run --on-active\` timer, \`at\`, or \`netplan try\`), plus a copy of the working file.
+A: First, **out-of-band access** (a hypervisor or iLO console, tested beforehand). Second, an automatic **rollback** (a \`systemd-run --on-active\` timer, \`at\`, or \`netplan try\`). You also keep a copy of the working file.
 Q: After the change, your new SSH session works. What do you do with the rollback timer, and why only now?
-A: **Cancel it** (\`systemctl stop net-rollback.timer\`). Only after a successful test from a new session; cancelling earlier removes the safety net.
+A: You **cancel it** (\`systemctl stop net-rollback.timer\`), but only after a successful test from a new session. If you cancel earlier, you remove the safety net before you know the change works.
 :::
 
 `,
   troubleshootingIntro: `
 ### A method for "the network does not work"
-1. **Find the manager** (systemctl status NetworkManager systemd-networkd networking; ls /etc/netplan). Do not restart anything yet.
-2. **Bottom-up on the client**: link (\`ip -br link\`, \`ethtool\`) → address (\`ip -br addr\`) → route (\`ip route\`) → gateway (\`ping\`, \`ip neigh\`) → beyond the gateway by IP (\`ping\`, \`tracepath\`) → names (\`dig\`, \`getent\`) → port (\`nc -zv\`).
-3. **Stop at the first failing check** and explain it before going on. A failure higher up is usually a consequence.
-4. **Compare live state with configuration**: is the fault in the file (it will come back after reboot) or only at runtime (it will disappear, or a correct change was never applied)?
-5. **Remember the return path**: the far host needs a route back (its own gateway) and private addresses need NAT to reach the Internet.
-6. **Apply safely**: console or scheduled rollback, one change at a time, verify from a second session, then verify persistence.
+When someone tells you the network is down, resist the urge to restart things. Work through these steps in order instead:
+1. **Find the manager** (systemctl status NetworkManager systemd-networkd networking; ls /etc/netplan). Don't restart anything yet.
+2. **Bottom-up on the client**: start at the link and work your way up, one check at a time. Link (\`ip -br link\`, \`ethtool\`) → address (\`ip -br addr\`) → route (\`ip route\`) → gateway (\`ping\`, \`ip neigh\`) → beyond the gateway by IP (\`ping\`, \`tracepath\`) → names (\`dig\`, \`getent\`) → port (\`nc -zv\`).
+3. **Stop at the first failing check** and explain it before you go on. A failure higher up is usually a consequence of it.
+4. **Compare live state with configuration**: is the fault in the file, or only at runtime? If it's in the file, it will come back after a reboot. If it's only at runtime, it will disappear, or it means a correct change was never applied.
+5. **Remember the return path**: the far host needs a route back (its own gateway), and private addresses need NAT to reach the Internet.
+6. **Apply safely**: use the console or a scheduled rollback, make one change at a time, verify from a second session, then verify persistence.
 
-The tickets below cover a wrong prefix, a wrong gateway, a router that stopped forwarding, a wrong resolver address, a server without default route, a DHCP server handing out the wrong router, a switch port in the wrong VLAN, a missing IPv6 gateway, and two multi-fault case studies.
+The tickets below let you practise this on a wrong prefix, a wrong gateway, a router that stopped forwarding, a wrong resolver address, a server without default route, a DHCP server handing out the wrong router, a switch port in the wrong VLAN, a missing IPv6 gateway, and two multi-fault case studies.
 
 :::practice
 Q: \`ip -br link\` shows UP/LOWER_UP, \`ip -br addr\` is correct, but \`ip route\` has no default line. Will DNS and HTTP to other networks work? Where do you stop?
-A: **No**, and you stop **at the route**: without a default gateway nothing beyond the local network is reachable. DNS and HTTP failures are consequences, not separate problems.
+A: **No**, and you stop **at the route**. Without a default gateway, nothing beyond the local network is reachable. The DNS and HTTP failures are consequences of that, not separate problems.
 Q: \`ip route\` is correct now, but the file on disk still has the old gateway. Why is the job not finished?
-A: The live state will be **rebuilt from the file** at the next reboot or network restart, and the fault returns. Fix the file and verify persistence.
+A: Because the live state will be **rebuilt from the file** at the next reboot or network restart, and then the fault returns. Fix the file and verify persistence.
 :::
 
 ### Investigating with real output (lab, Debian 12)
+Let's go through the layers one at a time with output from the lab. For each one, look at what healthy output is and what a problem looks like.
+
 **Link: \`ip -br link\`, \`ethtool eth0\`**
 \`\`\`
 lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>
 eth0             UP             52:54:00:d4:00:19 <BROADCAST,MULTICAST,UP,LOWER_UP>
 \`\`\`
-\`UP\` + \`LOWER_UP\` = administratively up **and** carrier. Abnormal: \`<NO-CARRIER,BROADCAST,MULTICAST,UP>\` with state \`DOWN\` (cable, switch port, VM NIC disconnected), or no \`UP\` flag at all (someone ran \`ip link set eth0 down\`). \`ethtool eth0\` should show \`Speed: 1000Mb/s\`, \`Duplex: Full\`, \`Link detected: yes\`; \`100Mb/s\` or \`Half\` on a gigabit port means a negotiation or cabling problem (slow transfers, errors in \`ip -s link\`). As a normal user, ethtool prints "netlink error: Operation not permitted" for some fields; that is not a fault.
+\`UP\` + \`LOWER_UP\` means the interface is administratively up **and** has carrier. What does a problem look like? Either \`<NO-CARRIER,BROADCAST,MULTICAST,UP>\` with state \`DOWN\` (cable, switch port, VM NIC disconnected), or no \`UP\` flag at all (someone ran \`ip link set eth0 down\`).
+
+\`ethtool eth0\` should show \`Speed: 1000Mb/s\`, \`Duplex: Full\`, \`Link detected: yes\`. If you see \`100Mb/s\` or \`Half\` on a gigabit port, that means a negotiation or cabling problem, and you'll get slow transfers and errors in \`ip -s link\`. One thing that is not a fault: as a normal user, ethtool prints "netlink error: Operation not permitted" for some fields.
 
 **Address: \`ip -br addr\`**
 \`\`\`
 eth0             UP             10.0.10.25/24 fe80::5054:ff:fed4:19/64
 \`\`\`
-Abnormal: only a \`fe80::\` address (no IPv4: DHCP failed), a wrong prefix such as \`10.0.10.25/16\` (the net-wrong-mask ticket: the host then thinks 10.0.20.10 is on its own wire and ARPs for it instead of using the gateway).
+What's abnormal here? If you see only a \`fe80::\` address, there's no IPv4, which means DHCP failed. The other case is a wrong prefix such as \`10.0.10.25/16\`. That's the net-wrong-mask ticket: the host then thinks 10.0.20.10 is on its own wire, so it ARPs for it instead of using the gateway.
 
 **Route: \`ip route\`, \`ip route get\`**
 \`\`\`
@@ -553,14 +565,14 @@ default via 10.0.10.1 dev eth0 onlink
 $ ip route get 10.0.20.10
 10.0.20.10 via 10.0.10.1 dev eth0 src 10.0.10.25 uid 1000
 \`\`\`
-\`ip route get\` shows the decision the kernel makes for one destination. Abnormal: no \`default\` line ("connect: Network is unreachable", "RTNETLINK answers: Network is unreachable"), or \`via 10.0.10.254\` when the router is .1.
+\`ip route get\` shows you the decision the kernel makes for one destination, which is why it's worth running next to \`ip route\`. Abnormal: no \`default\` line (you'll see "connect: Network is unreachable" or "RTNETLINK answers: Network is unreachable"), or \`via 10.0.10.254\` when the router is .1.
 
 **Neighbours: \`ip neigh\`**
 \`\`\`
 10.0.10.53 dev eth0 lladdr 52:54:00:b2:00:35 REACHABLE
 10.0.10.1 dev eth0 lladdr 52:54:00:a1:00:01 REACHABLE
 \`\`\`
-Abnormal: \`10.0.10.254 dev eth0 FAILED\`: ARP got no answer, nobody has that address. ping then reports "From 10.0.10.25 icmp_seq=1 Destination Host Unreachable" (from **your own** address).
+The abnormal case looks like this: \`10.0.10.254 dev eth0 FAILED\`. ARP got no answer, so nobody has that address. ping then reports "From 10.0.10.25 icmp_seq=1 Destination Host Unreachable", and notice that the message comes from **your own** address.
 
 **Path: \`ping\`, \`tracepath\`, \`traceroute\`**
 \`\`\`
@@ -570,7 +582,9 @@ $ tracepath -n 203.0.113.80
  2:  203.0.113.80                                     1.150ms reached
      Resume: pmtu 1500 hops 2 back 2
 \`\`\`
-Abnormal: "From 10.0.10.1 icmp_seq=1 Destination Host Unreachable" (the **router** cannot deliver: net-ip-forward), \`!H\` in traceroute, or the first hop already silent. Caution: \`traceroute -n 10.0.20.10\` in the lab shows hop 1 and then \`* * *\`, because srv01's firewall drops the UDP probes while ping and SSH work. Silence is not proof of a fault.
+Abnormal: "From 10.0.10.1 icmp_seq=1 Destination Host Unreachable" (here it's the **router** that cannot deliver: net-ip-forward), \`!H\` in traceroute, or a first hop that is already silent.
+
+Be careful with silence, though. \`traceroute -n 10.0.20.10\` in the lab shows hop 1 and then \`* * *\`, because srv01's firewall drops the UDP probes while ping and SSH work. Silence is not proof of a fault.
 
 **Names: \`dig\`, \`getent\`**
 \`\`\`
@@ -579,18 +593,23 @@ Abnormal: "From 10.0.10.1 icmp_seq=1 Destination Host Unreachable" (the **router
 srv01.corp.lab.		3600	IN	A	10.0.20.10
 ;; SERVER: 10.0.10.53#53(10.0.10.53) (UDP)
 \`\`\`
-Check \`status:\` and \`SERVER:\`. Abnormal: ";; communications error to 10.0.10.35#53: host unreachable" (a typo in resolv.conf: net-dns-resolvconf), "timed out ... no servers could be reached" while \`ping 10.0.10.53\` works (DNS blocked or named down: case-dns-outage), \`status: NXDOMAIN\` / \`SERVFAIL\` (the server answers, the zone is wrong). \`dig\` asks DNS directly; \`getent hosts\` follows \`/etc/nsswitch.conf\` like applications do, so a stale \`/etc/hosts\` line shows up only in getent.
+Two things to check in this output: \`status:\` and \`SERVER:\`. The abnormal results each point somewhere different:
+- ";; communications error to 10.0.10.35#53: host unreachable": a typo in resolv.conf (net-dns-resolvconf).
+- "timed out ... no servers could be reached" while \`ping 10.0.10.53\` works: DNS is blocked or named is down (case-dns-outage).
+- \`status: NXDOMAIN\` / \`SERVFAIL\`: the server answers, but the zone is wrong.
+
+There's one more difference to keep in mind. \`dig\` asks DNS directly, while \`getent hosts\` follows \`/etc/nsswitch.conf\` like applications do. So a stale \`/etc/hosts\` line shows up only in getent.
 
 **Ports and packets: \`ss\`, \`nc\`, \`tcpdump\`, \`nft\`**
-\`ss -tlnp\` on the server lists listeners; \`nc -zv host 22\` tests from the client; \`tcpdump -n -i eth0 arp\` or \`port 53\` proves what is on the wire (e.g. repeated "ARP, Request who-has 10.0.10.254" with no reply); \`nft list ruleset\` shows what the host firewall drops.
+Four tools cover this last layer. \`ss -tlnp\` on the server lists the listeners. \`nc -zv host 22\` tests from the client. \`tcpdump -n -i eth0 arp\` or \`port 53\` proves what is on the wire (e.g. repeated "ARP, Request who-has 10.0.10.254" with no reply). And \`nft list ruleset\` shows you what the host firewall drops.
 
-**Real systems only (not in the simulator):** \`nmcli\`, \`networkctl\`, \`resolvectl\`, \`netplan\`. The Operate & recover tab covers them with output from named platforms.
+**Real systems only (not in the simulator):** \`nmcli\`, \`networkctl\`, \`resolvectl\`, \`netplan\`. You'll find them in the Operate & recover tab, with output from named platforms.
 
 :::practice
 Q: \`ethtool eth0\` on a gigabit server shows \`Speed: 100Mb/s\` and \`Duplex: Half\`. What does that suggest?
-A: A **negotiation or cabling problem** (a bad cable, a forced setting on one end): the link works but slowly, with errors under load.
+A: It suggests a **negotiation or cabling problem** (a bad cable, or a forced setting on one end). The link works, but slowly, and with errors under load.
 Q: \`dig srv01.corp.lab\` returns \`status: NXDOMAIN\` from \`SERVER: 10.0.10.53\`. Is the network path to the DNS server the problem?
-A: **No.** The server answered. The name does not exist in the zone (or you asked the wrong server): look at the zone data.
+A: **No.** The server answered, so the path to it is fine. The name doesn't exist in the zone (or you asked the wrong server), so look at the zone data.
 :::
 
 `,

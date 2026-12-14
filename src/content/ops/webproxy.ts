@@ -151,39 +151,42 @@ export const WEBPROXY_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Web servers and reverse proxies (nginx)',
   level: 'intermediate',
-  summary: 'How nginx chooses a server block and location, forwards a request to an upstream with proxy_pass, and what 502, 504 and "host not found in upstream" tell you about where the path broke.',
+  summary: 'How nginx chooses a server block and a location, how it forwards a request to an upstream with proxy_pass, and what 502, 504 and "host not found in upstream" tell you about where the path broke.',
   concepts: ['web.proxy', 'tcp.handshake', 'dns.resolution', 'svc.listening', 'fw.path', 'svc.systemd'],
 
   what: `
 
-A **web server** answers HTTP requests from files on disk (static content) or by handing the request to an application. A **reverse proxy** is a web server placed **in front of** other servers: it forwards each request to the right server behind it (the **backend**, or **upstream**) and passes the answer back.
+Let's start with the two roles. A **web server** answers HTTP requests, either from files on disk (static content) or by handing the request to an application. A **reverse proxy** is a web server that sits **in front of** other servers. It forwards each request to the right server behind it (we call that server the **backend**, or the **upstream**), and then it passes the answer back to the client.
 
-Each of the two connections (client to proxy, proxy to backend) needs DNS, a route, open firewalls and a listening service ([Transport and DNS](#/lesson/transport/what)), and with HTTPS also a valid certificate ([TLS](#/lesson/tls/what)).
+So with a proxy in the path, one request turns into two connections: client to proxy, and proxy to backend. Each of those connections needs its own DNS, a route, open firewalls and a listening service ([Transport and DNS](#/lesson/transport/what)). With HTTPS, each one also needs a valid certificate ([TLS](#/lesson/tls/what)).
 
 ### Problems it solves
-- **One name, many applications.** \`apps.corp.lab/inventory/\`, \`/wiki/\`, \`/grafana/\` can live on different machines and ports, behind one host name and one TLS certificate.
+Why put an extra server in the path at all? Because it solves several problems in one place:
+- **One name, many applications.** \`apps.corp.lab/inventory/\`, \`/wiki/\` and \`/grafana/\` can live on different machines and ports, while users see one host name and one TLS certificate.
 - **Backends stay private.** Their firewalls can allow the proxy and nothing else.
-- **One place for HTTP policy.** TLS, redirects, access logs, rate limits, maintenance pages, client authentication.
-- **Load balancing and maintenance.** An \`upstream\` group spreads requests over several backends and skips one that refuses connections.
+- **One place for HTTP policy.** TLS, redirects, access logs, rate limits, maintenance pages and client authentication are all handled at the proxy.
+- **Load balancing and maintenance.** An \`upstream\` group spreads requests over several backends, and it skips a backend that refuses connections.
 
-Common implementations: nginx, Apache \`mod_proxy\`, HAProxy, Traefik, IIS with ARR, cloud load balancers.
+You'll meet several common implementations: nginx, Apache \`mod_proxy\`, HAProxy, Traefik, IIS with ARR, and cloud load balancers.
 
 > Lab: **srv01** (10.0.20.10, nginx 1.22.1 on Debian 12) serves the intranet site and, as \`apps.corp.lab\` (a CNAME for srv01), proxies \`/inventory/\` to **dock01** (10.0.20.40:8000, a Docker Compose project). Simulated: server and location selection (exact and prefix locations), \`proxy_pass\` with and without a URI, \`upstream\` groups (tried in order), \`proxy_set_header Host\`, \`proxy_connect_timeout\`, load-time resolution of upstream names, the proxy's own TCP connection (so firewalls, routes and refusals apply to it), 502/504 pages and nginx's error.log lines. Not simulated: regex locations, \`proxy_read_timeout\` and slow backends, buffering, caching, WebSockets, HTTP/2, \`sites-enabled\` includes and SELinux.
 `,
 
   internals: `
 ### 1. Choosing the server block and the location
-nginx first picks a **server** block from the address and port the connection arrived on, then by the **Host** header (\`server_name\`); if no name matches, the \`default_server\` for that port (or the first block) answers. Inside it, it picks a **location** for the URI: an exact match (\`location = /health\`) wins, otherwise the **longest matching prefix** (\`location /inventory/\` beats \`location /\`). Regex locations (\`~\`) are checked after prefixes in real nginx.
+When a request arrives, nginx makes two choices. First it picks a **server** block. It narrows that down by the address and port the connection arrived on, then by the **Host** header, which it compares with each block's \`server_name\`. If no name matches, the \`default_server\` for that port answers (or, if none is marked, the first block for that port).
+
+Then, inside that server block, it picks a **location** for the URI. An exact match (\`location = /health\`) wins outright. Otherwise nginx takes the **longest matching prefix**, so \`location /inventory/\` beats \`location /\`. In real nginx, regex locations (\`~\`) are checked after the prefixes.
 
 :::practice
 Q: A server block has \`location /\` and \`location /api/\`. Which handles \`/api/v2/users\`, and which handles \`/apiary\`?
-A: \`/api/v2/users\` → **location /api/** (the longest matching prefix). \`/apiary\` does not start with "/api/" (the slash matters), so → **location /**.
+A: \`/api/v2/users\` → **location /api/**, because that's the longest matching prefix. \`/apiary\` does not start with "/api/" (the slash matters), so it goes to **location /**.
 Q: A request arrives with \`Host: unknown.corp.lab\` on port 80, and no server_name matches. Which server block answers?
-A: The **default_server** for port 80, or the first server block for that port if none is marked default.
+A: The **default_server** for port 80. If no block is marked default, it's the first server block for that port.
 :::
 
 ### 2. proxy_pass and the URI rule
-\`proxy_pass\` turns the location into a proxy. What the backend receives depends on whether the URL has a **URI part**:
+\`proxy_pass\` is what turns a location into a proxy. The interesting question is which path the backend receives, and that depends on one detail: whether the URL in \`proxy_pass\` has a **URI part** (anything after the host and port, even a single "/"). Here's how the three cases compare:
 
 | location | proxy_pass | client asks | backend receives |
 |---|---|---|---|
@@ -191,74 +194,82 @@ A: The **default_server** for port 80, or the first server block for that port i
 | \`/inventory/\` | \`http://dock01:8000\` | \`/inventory/health\` | \`/inventory/health\` (unchanged) |
 | \`/inventory/\` | \`http://dock01:8000/api/\` | \`/inventory/items\` | \`/api/items\` |
 
-Anything after a \`?\` (the **query string**, such as \`?id=7&sort=name\`) is not part of the matched prefix and is passed on unchanged: a request for \`/inventory/health?full=1\` reaches the backend of the first row as \`/health?full=1\`.
+Notice the pattern. With a URI part, the matched prefix is replaced by that URI. Without one, the path goes through unchanged.
 
-A missing or extra slash is the most common cause of "everything is 404 behind the proxy".
+What about anything after a \`?\`? That's the **query string** (such as \`?id=7&sort=name\`). It isn't part of the matched prefix, so it's passed on unchanged. A request for \`/inventory/health?full=1\` reaches the backend of the first row as \`/health?full=1\`.
+
+In practice, a missing or extra slash is the most common cause of "everything is 404 behind the proxy".
 
 :::practice
 Q: \`location /reports/ { proxy_pass http://app01:9000; }\` (no URI part). Which path does the backend receive for \`/reports/2026/q3\`?
-A: **/reports/2026/q3**, unchanged: without a URI part, the original URI is passed as is.
+A: **/reports/2026/q3**, unchanged. Without a URI part, the original URI is passed as it is.
 Q: \`location /shop/ { proxy_pass http://app02:8080/store/; }\`. Which path does the backend receive for \`/shop/cart?id=4\`?
-A: **/store/cart?id=4**: the matched prefix /shop/ is replaced by /store/, and the query string is kept.
+A: **/store/cart?id=4**. The matched prefix /shop/ is replaced by /store/, and the query string is kept.
 :::
 
 ### 3. Headers
-By default nginx sends \`Host: $proxy_host\` (the upstream's name and port, e.g. \`dock01.corp.lab:8000\`) and HTTP/1.0. Most applications want the name the client used: \`proxy_set_header Host $host;\`. The client's address is lost on the new connection, so the proxy adds \`X-Forwarded-For\` (and \`X-Forwarded-Proto\` for http/https); the backend must trust these headers **only from the proxy**.
+The proxy builds a new request for the backend, so it also decides which headers go with it. By default nginx sends \`Host: $proxy_host\` (the upstream's name and port, e.g. \`dock01.corp.lab:8000\`), and it speaks HTTP/1.0. Most applications want the name the client actually used, and you give them that with \`proxy_set_header Host $host;\`.
+
+There's a second thing that gets lost: the client's address. The backend sees a new connection that comes from the proxy, so the proxy adds \`X-Forwarded-For\` with the client's address (and \`X-Forwarded-Proto\` to say whether it was http or https). The backend must trust these headers **only from the proxy**, because anyone else could send them too.
 
 :::practice
 Q: An application behind nginx builds links to \`http://dock01.corp.lab:8000/...\`, which users cannot reach. Which directive fixes it?
-A: \`proxy_set_header Host $host;\`. By default nginx sends the upstream's name and port as Host, so the application thinks that is its public name.
+A: \`proxy_set_header Host $host;\`. By default nginx sends the upstream's name and port as Host, so the application thinks that's its public name and builds links with it.
 Q: Why must a backend trust X-Forwarded-For only when the request comes from the proxy?
-A: Anyone can send that header. A client connecting directly could claim any address and bypass address-based rules or poison logs.
+A: Anyone can send that header. A client connecting directly could claim any address, and so bypass address-based rules or poison the logs.
 :::
 
 ### 4. Upstream names are resolved once
-When nginx starts or reloads, the master process resolves every host name in \`proxy_pass\` and \`upstream\` blocks with the system resolver and keeps the addresses. Consequences:
-- A name that does not resolve is fatal: \`[emerg] host not found in upstream "inventory-api.corp.lab:8000"\`. \`nginx -t\` fails, a **reload** fails (the old configuration keeps running), a **start** fails (nothing listens: every site on that server is down).
-- If the backend's address changes in DNS, nginx keeps the old address until the next reload.
-- (With \`resolver 10.0.10.53;\` and a variable in proxy_pass, nginx resolves at request time instead.)
+Here's a detail that catches a lot of people. When nginx starts or reloads, the master process resolves every host name in \`proxy_pass\` and \`upstream\` blocks with the system resolver, and then it keeps those addresses. That has three consequences:
+- A name that does not resolve is fatal: \`[emerg] host not found in upstream "inventory-api.corp.lab:8000"\`. \`nginx -t\` fails, and so does a **reload** (the old configuration keeps running). A **start** fails too, and then nothing listens, so every site on that server is down.
+- If the backend's address changes in DNS, nginx keeps using the old address until the next reload.
+- (If you configure \`resolver 10.0.10.53;\` and use a variable in proxy_pass, nginx resolves at request time instead.)
 
 :::practice
 Q: A backend moved to a new IP address and its DNS record was updated an hour ago. Requests through nginx still go to the old address. Why, and what is the quickest fix?
-A: nginx resolved the name when it last **started or reloaded** and kept the address. \`nginx -t && systemctl reload nginx\` makes it resolve again.
+A: nginx resolved the name when it last **started or reloaded**, and it kept that address. \`nginx -t && systemctl reload nginx\` makes it resolve the name again.
 Q: Why can a typo in one upstream host name take down every site on a reverse proxy after a reboot?
-A: At start, a name that does not resolve is **fatal** ("host not found in upstream"), so nginx does not start at all and nothing listens for any site.
+A: At start, a name that does not resolve is **fatal** ("host not found in upstream"), so nginx does not start at all, and nothing listens for any site.
 :::
 
 ### 5. The proxy's own connection
-For each request nginx opens a **new TCP connection from the proxy host** to the upstream address. Everything you know about TCP applies to that hop, with the proxy as the client:
-- **RST** (nothing listens, wrong port, app down) → **502 Bad Gateway** at once; error.log: \`connect() failed (111: Connection refused) while connecting to upstream\`.
-- **No answer** (a firewall drops the proxy's SYNs) → nginx retries until \`proxy_connect_timeout\` (60 s by default) → **504 Gateway Time-out**; error.log: \`upstream timed out (110: Connection timed out) while connecting to upstream\`.
-- **ICMP unreachable** → 502, \`(113: No route to host)\`.
-- Connected, but the backend speaks another protocol: \`https://\` to plain HTTP → 502, \`SSL_do_handshake() failed (… wrong version number)\`; the backend closes without answering → 502, \`upstream prematurely closed connection\`.
+For each request, nginx opens a **new TCP connection from the proxy host** to the upstream address. That means everything you know about TCP applies to this hop, with the proxy playing the client. Let's go through what can happen and what each outcome looks like:
+- **RST** (nothing listens, wrong port, app down) → **502 Bad Gateway** straight away. error.log: \`connect() failed (111: Connection refused) while connecting to upstream\`.
+- **No answer** (a firewall drops the proxy's SYNs) → nginx keeps retrying until \`proxy_connect_timeout\` runs out (60 s by default) → **504 Gateway Time-out**. error.log: \`upstream timed out (110: Connection timed out) while connecting to upstream\`.
+- **ICMP unreachable** → 502, with \`(113: No route to host)\`.
+- Connected, but the backend speaks another protocol. If you use \`https://\` to a plain HTTP backend, you get 502 and \`SSL_do_handshake() failed (… wrong version number)\`. If the backend closes without answering, you get 502 and \`upstream prematurely closed connection\`.
 
-The backend's firewall sees **srv01's address**, not the user's: a rule that allows the office network lets users test the backend directly while the proxy is blocked.
+One more consequence of the proxy being the client: the backend's firewall sees **srv01's address**, not the user's. So a rule that allows the office network lets users test the backend directly, while the proxy itself is blocked.
 
 :::practice
 Q: error.log shows \`connect() failed (113: No route to host) while connecting to upstream\`. Which status does the user get, and what do you check?
-A: **502**. Something returned ICMP unreachable for the proxy's connection: check the route from the proxy host to the backend and any firewall that **rejects** (rather than drops) it.
+A: **502**. Something returned ICMP unreachable for the proxy's connection, so you check the route from the proxy host to the backend, and any firewall that **rejects** (rather than drops) it.
 Q: A backend answers in 2 seconds when tested from your desktop, but through the proxy users get 504 after a minute. Name the first thing to check.
-A: Whether the backend's **firewall allows the proxy host's address**. The proxy connects from its own address, not yours; dropped SYNs from it end in 504 after proxy_connect_timeout.
+A: Whether the backend's **firewall allows the proxy host's address**. The proxy connects from its own address, not yours, and dropped SYNs from it end in 504 after proxy_connect_timeout.
 :::
 
 ### 6. Upstream groups
-\`upstream inventory { server 10.0.20.40:8000; server 10.0.20.41:8000; }\` with \`proxy_pass http://inventory/;\` spreads requests (round robin by default) and moves to the next server when a connection fails (\`proxy_next_upstream\`). A server that fails \`max_fails\` times is skipped for \`fail_timeout\`; when all are down nginx logs \`no live upstreams\` and answers 502. In the simulator the servers are tried in order.
+What if you have more than one backend? You put them in a group: \`upstream inventory { server 10.0.20.40:8000; server 10.0.20.41:8000; }\`, and point the location at it with \`proxy_pass http://inventory/;\`. nginx then spreads requests over the servers (round robin by default), and when a connection fails it moves on to the next server (\`proxy_next_upstream\`).
+
+A server that fails \`max_fails\` times is skipped for \`fail_timeout\`. When all of them are down, nginx logs \`no live upstreams\` and answers 502. In the simulator, the servers are tried in order.
 
 :::practice
 Q: An upstream group has two servers and one is down. What do users see?
-A: Usually nothing: nginx moves the failed request to the other server (proxy_next_upstream) and skips the dead one for fail_timeout.
+A: Usually nothing. nginx moves the failed request to the other server (proxy_next_upstream), and it skips the dead one for fail_timeout.
 Q: What does the error.log message \`no live upstreams\` mean?
-A: Every server in the group is currently marked as failed, so nginx answers **502** without trying.
+A: Every server in the group is currently marked as failed, so nginx answers **502** without trying any of them.
 :::
 
 ### 7. Who answered?
-A 404 or 500 through the proxy may come from nginx or from the application. nginx's own errors are small HTML pages (\`<center>nginx/1.22.1</center>\`) and usually have an error.log line; the application's have its own body (JSON here) and appear in the backend's log. A \`502\`/\`504\` with nginx's page and an error.log line is the proxy speaking about the upstream. A backend that is itself a gateway (another proxy, an API gateway) can also return its own 502 or 504; nginx passes it through with that backend's body and logs nothing in error.log.
+When you get a 404 or a 500 through the proxy, your first question is: did nginx say that, or the application? You can tell them apart. nginx's own errors are small HTML pages (\`<center>nginx/1.22.1</center>\`), and they usually come with an error.log line. The application's errors have its own body (JSON here), and they appear in the backend's log.
+
+So a \`502\`/\`504\` with nginx's page and an error.log line is the proxy telling you about the upstream. There's one exception to keep in mind: a backend that is itself a gateway (another proxy, an API gateway) can return its own 502 or 504. nginx passes that through with the backend's body, and it logs nothing in error.log.
 
 :::practice
 Q: Through the proxy you get \`500 Internal Server Error\` with a JSON body \`{"error":"database unavailable"}\`. Who produced it, and where do you look next?
-A: The **backend application** (its own JSON body). Look at the application's log and its database connection, not at nginx.
+A: The **backend application** produced it (you can tell by its own JSON body). Look at the application's log and its database connection, not at nginx.
 Q: You get a 504 Gateway Time-out through the proxy. How do you tell whether nginx produced it or the backend did?
-A: Read the **body** and nginx's error.log. nginx's own 504 is its small HTML page with an "upstream timed out" line in error.log. A backend that is itself a gateway (another proxy, an API gateway) can return its own 504, which nginx passes through unchanged with that backend's body and no such error.log line.
+A: Read the **body** and nginx's error.log. nginx's own 504 is its small HTML page, with an "upstream timed out" line in error.log. A backend that is itself a gateway (another proxy, an API gateway) can return its own 504, which nginx passes through unchanged, with that backend's body and no such error.log line.
 :::
 
 `,
@@ -311,12 +322,12 @@ A: Read the **body** and nginx's error.log. nginx's own 504 is its small HTML pa
   ],
 
   configIntro: `
-A reverse proxy's configuration has three parts, and each fails differently:
-- **Where clients arrive**: \`listen\` and \`server_name\` (which server block answers). Wrong here → the wrong site, or nothing listening.
-- **What is forwarded where**: \`location\` + \`proxy_pass\` (+ \`upstream\` groups). Wrong here → 502/504 or the backend's 404.
-- **How**: headers (\`proxy_set_header\`), timeouts, TLS to the upstream. Wrong here → subtle failures (redirects to the wrong host, slow failures, TLS errors).
+A reverse proxy's configuration has three parts, and each one fails in its own way:
+- **Where clients arrive**: \`listen\` and \`server_name\`, which decide the server block that answers. Wrong here → you get the wrong site, or nothing listening.
+- **What is forwarded where**: \`location\` + \`proxy_pass\` (+ \`upstream\` groups). Wrong here → you get 502/504, or the backend's 404.
+- **How**: headers (\`proxy_set_header\`), timeouts, and TLS to the upstream. Wrong here → the failures are subtle (redirects to the wrong host, slow failures, TLS errors).
 
-Everything is read at start/reload: run \`nginx -t\` first, read the result of the reload, and check \`systemctl is-active nginx\` after a restart.
+nginx reads all of it at start or reload. So run \`nginx -t\` first, read the result of the reload, and after a restart check \`systemctl is-active nginx\`.
 `,
 
   configFiles: [
@@ -356,35 +367,39 @@ Everything is read at start/reload: run \`nginx -t\` first, read the result of t
 
   operateIntro: `
 ### Before you change a proxy
-- Test the upstream **from the proxy host** before editing (curl the exact URL proxy_pass will use).
-- Keep a copy (\`cp nginx.conf nginx.conf.bak\`), run \`nginx -t\`, then reload, then test through the proxy with a deep path.
-- A restart turns any latent configuration error into an outage of **every site** on the server; prefer reload, and check \`systemctl is-active nginx\` after reboots.
+A few habits keep a proxy change from turning into an outage:
+- Test the upstream **from the proxy host** before you edit anything. Use curl on the exact URL that proxy_pass will use.
+- Keep a copy (\`cp nginx.conf nginx.conf.bak\`) and run \`nginx -t\`. Then reload, then test through the proxy with a deep path, not only the front page.
+- Prefer reload to restart. Why? A restart turns any latent configuration error into an outage of **every site** on the server. For the same reason, check \`systemctl is-active nginx\` after reboots.
 
 :::practice
 Q: You are about to point a location at a new backend. What do you test first, and from which machine?
-A: The exact upstream URL that proxy_pass will use, with curl **from the proxy host** (that is where the second connection starts).
+A: The exact upstream URL that proxy_pass will use, tested with curl **from the proxy host**, because that's where the second connection starts.
 Q: Why prefer \`systemctl reload nginx\` over restart after editing the configuration?
-A: A reload validates first and keeps the old workers if the file is broken. A restart turns a configuration error into an outage of **every site** on the server.
+A: A reload validates first, and it keeps the old workers if the file is broken. A restart turns a configuration error into an outage of **every site** on the server.
 :::
 
 `,
   troubleshootingIntro: `
 ### Which hop is broken?
-A request through a proxy makes two trips: client to proxy, then proxy to backend. The error you see tells you which trip failed, and who is speaking: a 502 or 504 comes from the proxy, describing its trip to the backend; a 404 or 500 with the application's page comes from the backend itself.
+Remember that a request through a proxy makes two trips: client to proxy, and then proxy to backend. The error you see tells you which trip failed, and it also tells you who is speaking. A 502 or 504 comes from the proxy, describing its trip to the backend. A 404 or 500 with the application's page comes from the backend itself.
 
-1. **Client to proxy.** Run \`curl -i\` from the client. "Couldn't connect" means the problem is the proxy itself: nginx is down, listening on another port, or a firewall in front of the proxy blocks it.
-2. **The proxy's verdict.** A 502 or 504 is nginx reporting a problem with the backend. The reason, and the exact backend address it tried, are written in nginx's **error.log**.
-3. **Proxy to backend.** Repeat the test **from the proxy machine** (\`nc -zv\`, \`curl\`), because that is where the second connection starts. Refused: the backend's port is wrong or the application is down. Timed out: a firewall that allows clients but not the proxy.
-4. **What the backend received.** The backend's own log shows the path and Host header that actually arrived, which may differ from what the client sent (because of the proxy_pass URI rule or the Host header).
+Let's work through it in order:
+1. **Client to proxy.** Run \`curl -i\` from the client. If it says "Couldn't connect", the problem is the proxy itself: nginx is down, it's listening on another port, or a firewall in front of the proxy blocks it.
+2. **The proxy's verdict.** A 502 or 504 is nginx reporting a problem with the backend. nginx writes the reason, and the exact backend address it tried, in its **error.log**.
+3. **Proxy to backend.** Repeat the test **from the proxy machine** (\`nc -zv\`, \`curl\`), because that's where the second connection starts. Refused means the backend's port is wrong or the application is down. Timed out usually means a firewall that allows clients but not the proxy.
+4. **What the backend received.** The backend's own log shows the path and Host header that actually arrived. They may differ from what the client sent, because of the proxy_pass URI rule or the Host header.
 
 :::practice
 Q: \`curl -i http://apps.corp.lab/wiki/\` from a client prints "Couldn't connect to server". Which hop is broken?
-A: The **first** one, client to proxy: nginx is down, listening elsewhere, or a firewall in front of the proxy blocks it. The backend has not been involved yet.
+A: The **first** one, client to proxy. nginx is down, listening elsewhere, or a firewall in front of the proxy blocks it. The backend hasn't been involved yet.
 Q: Through the proxy you get 502. From the proxy machine, \`nc -zv 10.0.20.41 9000\` says "Connection refused". What is wrong?
-A: Nothing listens on the **backend's** port 9000: the application is down or proxy_pass names the wrong port.
+A: Nothing listens on the **backend's** port 9000. Either the application is down, or proxy_pass names the wrong port.
 :::
 
 ### Status codes from a proxy
+The status code is your first clue about who answered. Here's how to read the common ones:
+
 | Code | Who answers | Meaning |
 |---|---|---|
 | 502 Bad Gateway | the proxy | It could not get a valid response: connection refused, no route, a TLS failure, or the connection closed |
@@ -394,7 +409,7 @@ A: Nothing listens on the **backend's** port 9000: the application is down or pr
 
 :::practice
 Q: A request returns 404 with the application's own JSON body. Did the request reach the backend?
-A: **Yes.** The backend answered: the path it received does not exist there (often because of the proxy_pass URI rule). Check the backend's log for the path that arrived.
+A: **Yes.** The backend answered: the path it received doesn't exist there, often because of the proxy_pass URI rule. Check the backend's log for the path that arrived.
 Q: Which status does nginx return when the backend accepted no connection within proxy_connect_timeout?
 A: **504 Gateway Time-out**.
 :::
@@ -429,53 +444,53 @@ A: **504 Gateway Time-out**.
 // --- Primer -------------------------------------------------------------------------
 
 export const WEBPROXY_PRIMER: Primer = {
-  oneLiner: 'A **reverse proxy** answers clients for other servers: it receives the request, opens **its own** connection to the right backend, and passes the answer back. When it cannot reach the backend it says so itself: **502 Bad Gateway** (refused or broken) or **504 Gateway Time-out** (no answer).',
+  oneLiner: 'A **reverse proxy** answers clients on behalf of other servers. It receives the request, opens **its own** connection to the right backend, and passes the answer back. When it can\'t reach the backend, it tells you so itself: **502 Bad Gateway** (refused or broken) or **504 Gateway Time-out** (no answer).',
   analogy: `
-A hotel reception desk. Guests only ever talk to the receptionist (the proxy). When a guest asks for room service, the receptionist phones the kitchen (the backend) **from the desk phone** and relays the answer.
+Picture a hotel reception desk. Guests only ever talk to the receptionist (the proxy). When a guest asks for room service, the receptionist phones the kitchen (the backend) **from the desk phone** and relays the answer.
 
-If the kitchen line is busy or wrong ("nobody at that extension") the receptionist answers at once: "the kitchen cannot take orders" (**502**). If the phone just rings and rings, the guest waits until the receptionist gives up (**504**). And if the kitchen only accepts calls from guest rooms, a guest calling from their room gets through while the receptionist never does: test from where the call really starts.`,
+Now think about what can go wrong. If the kitchen line is busy or wrong ("nobody at that extension"), the receptionist tells the guest straight away: "the kitchen cannot take orders" (**502**). If the phone rings and rings, the guest waits until the receptionist gives up (**504**). And if the kitchen only accepts calls from guest rooms, a guest calling from their own room gets through while the receptionist never does. That's why you test from where the call really starts.`,
   ideas: [
     {
       title: 'Two connections, two clients',
-      explain: 'The client connects to the proxy; the proxy makes a **new** connection to the backend. For the backend, the proxy is the client: its address, its routes, its firewall rules.',
-      example: 'ws01 → srv01:80 (nginx) and then srv01 (10.0.20.10) → dock01:8000. dock01\'s log shows 10.0.20.10, not ws01. A firewall on dock01 that allows only 10.0.10.0/24 lets ws01 test the API directly while the proxy times out.',
+      explain: 'The client connects to the proxy, and then the proxy makes a **new** connection to the backend. So for the backend, the proxy is the client: its address, its routes, its firewall rules.',
+      example: 'Here\'s the path: ws01 → srv01:80 (nginx), and then srv01 (10.0.20.10) → dock01:8000. dock01\'s log shows 10.0.20.10, not ws01. So a firewall on dock01 that allows only 10.0.10.0/24 lets ws01 test the API directly, while the proxy times out.',
     },
     {
       title: 'location and proxy_pass decide where a request goes',
-      explain: 'nginx picks the server block by Host header, then the location with the longest matching prefix. With `proxy_pass http://host:port/;` (a URI part) the prefix is replaced; without it the path is passed as is.',
-      example: '`location /inventory/ { proxy_pass http://dock01.corp.lab:8000/; }`: /inventory/health reaches the API as /health. Drop the final slash and the API receives /inventory/health and answers 404.',
+      explain: 'nginx picks the server block by the Host header, and then the location with the longest matching prefix. With `proxy_pass http://host:port/;` (which has a URI part) the prefix is replaced. Without a URI part, the path is passed as it is.',
+      example: 'Take `location /inventory/ { proxy_pass http://dock01.corp.lab:8000/; }`. A request for /inventory/health reaches the API as /health. Drop the final slash, and the API receives /inventory/health and answers 404.',
     },
     {
       title: '502 and 504 are the proxy talking about the backend',
-      explain: 'The proxy is up and received your request. 502 = the backend refused or answered nonsense; 504 = it did not answer in time. The reason is in the proxy\'s error.log, with the exact upstream address.',
-      example: '`tail /var/log/nginx/error.log` on srv01: `connect() failed (111: Connection refused) while connecting to upstream, … upstream: "http://10.0.20.40:8080/health"`: port 8080 is wrong, the API is on 8000.',
+      explain: 'If you see one of these, the proxy is up and it received your request. 502 = the backend refused or answered nonsense. 504 = the backend didn\'t answer in time. You\'ll find the reason in the proxy\'s error.log, together with the exact upstream address.',
+      example: 'Run `tail /var/log/nginx/error.log` on srv01 and you might see `connect() failed (111: Connection refused) while connecting to upstream, … upstream: "http://10.0.20.40:8080/health"`. That tells you port 8080 is wrong: the API is on 8000.',
     },
     {
       title: 'Names are resolved when nginx loads',
-      explain: 'nginx looks up every upstream host name at start and reload. If one does not resolve, nginx refuses to start: every site on that server goes down, not just one.',
-      example: 'A typo `inventory-api.corp.lab` in proxy_pass: `nginx -t` says `host not found in upstream "inventory-api.corp.lab:8000"`. The reload fails quietly (the old config keeps running) and the next reboot takes www.corp.lab down too.',
+      explain: 'nginx looks up every upstream host name at start and at reload. If one of them doesn\'t resolve, nginx refuses to start, and then every site on that server goes down, not only the one with the bad name.',
+      example: 'Say there\'s a typo, `inventory-api.corp.lab`, in proxy_pass. `nginx -t` says `host not found in upstream "inventory-api.corp.lab:8000"`. The reload fails quietly (the old config keeps running), and the next reboot takes www.corp.lab down too.',
     },
   ],
   walkthrough: {
     title: 'Following one request through the proxy',
     steps: [
-      { label: 'Client to proxy', detail: '`curl -sS -i http://apps.corp.lab/inventory/health` on ws01. The `Server: nginx` header and the status tell you the proxy answered.' },
-      { label: 'Proxy picks the route', detail: 'Server block apps.corp.lab, location /inventory/, proxy_pass http://dock01.corp.lab:8000/ (resolved to 10.0.20.40 at start).' },
-      { label: 'Proxy to backend', detail: 'srv01 opens TCP to 10.0.20.40:8000 and sends `GET /health` with `Host: apps.corp.lab`. Test this hop yourself from srv01: `curl -sS http://dock01.corp.lab:8000/health`.' },
-      { label: 'Backend answers', detail: 'The API answers 200 with JSON; nginx relays it and writes one line to /var/log/nginx/access.log.' },
-      { label: 'When it fails', detail: 'Read /var/log/nginx/error.log on srv01: refused (111), timed out (110), TLS error or host not found each point to a different fix.' },
+      { label: 'Client to proxy', detail: 'Run `curl -sS -i http://apps.corp.lab/inventory/health` on ws01. The `Server: nginx` header and the status tell you that the proxy answered.' },
+      { label: 'Proxy picks the route', detail: 'nginx chooses server block apps.corp.lab, then location /inventory/, with proxy_pass http://dock01.corp.lab:8000/ (which it resolved to 10.0.20.40 at start).' },
+      { label: 'Proxy to backend', detail: 'srv01 opens TCP to 10.0.20.40:8000 and sends `GET /health` with `Host: apps.corp.lab`. You can test this hop yourself from srv01: `curl -sS http://dock01.corp.lab:8000/health`.' },
+      { label: 'Backend answers', detail: 'The API answers 200 with JSON. nginx relays it to the client and writes one line to /var/log/nginx/access.log.' },
+      { label: 'When it fails', detail: 'Read /var/log/nginx/error.log on srv01. Refused (111), timed out (110), a TLS error and host not found each point you to a different fix.' },
     ],
   },
   misconceptions: [
-    { myth: '502 Bad Gateway means the proxy is broken.', truth: 'The proxy is working: it is reporting that the **backend** refused or failed. Look behind it.' },
-    { myth: 'If the backend works from my PC, the proxy can reach it too.', truth: 'The proxy connects from its own address; firewalls, routes and ACLs may treat it differently. Test from the proxy host.' },
-    { myth: 'systemctl reload nginx applied my change.', truth: 'Only if the configuration is valid. A failed reload keeps the old configuration running; run nginx -t and read the result.' },
+    { myth: '502 Bad Gateway means the proxy is broken.', truth: 'The proxy is working. It\'s reporting that the **backend** refused or failed, so look behind it.' },
+    { myth: 'If the backend works from my PC, the proxy can reach it too.', truth: 'The proxy connects from its own address, and firewalls, routes and ACLs may treat that address differently. Test from the proxy host.' },
+    { myth: 'systemctl reload nginx applied my change.', truth: 'Only if the configuration is valid. A failed reload keeps the old configuration running, so run nginx -t and read the result.' },
   ],
   checks: [
-    { q: 'The proxy answers 504 after a minute. Which hop and what kind of problem?', a: 'Proxy → backend: the connection attempt got no answer (packets dropped, typically a firewall), until proxy_connect_timeout (60 s by default).' },
-    { q: 'Where do you find the exact upstream address and the reason for a 502?', a: 'In the proxy\'s error.log (/var/log/nginx/error.log): the message and the upstream: field.' },
-    { q: '`location /app/ { proxy_pass http://b:8000; }` and the client asks /app/x. What does the backend receive?', a: '/app/x: without a URI part in proxy_pass the original path is passed unchanged.' },
-    { q: 'Why can one typo in a proxy_pass host name take down every site on the server?', a: 'nginx resolves upstream names at start; "host not found in upstream" is fatal, so nginx does not start at all.' },
+    { q: 'The proxy answers 504 after a minute. Which hop is it, and what kind of problem?', a: 'It\'s proxy → backend. The connection attempt got no answer (the packets were dropped, typically by a firewall) until proxy_connect_timeout ran out (60 s by default).' },
+    { q: 'Where do you find the exact upstream address and the reason for a 502?', a: 'In the proxy\'s error.log (/var/log/nginx/error.log): read the message and the upstream: field.' },
+    { q: '`location /app/ { proxy_pass http://b:8000; }` and the client asks for /app/x. What does the backend receive?', a: '/app/x. Without a URI part in proxy_pass, the original path is passed unchanged.' },
+    { q: 'Why can one typo in a proxy_pass host name take down every site on the server?', a: 'nginx resolves upstream names at start, and "host not found in upstream" is fatal, so nginx doesn\'t start at all.' },
   ],
 };
 

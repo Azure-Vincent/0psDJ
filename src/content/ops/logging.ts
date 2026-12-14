@@ -139,47 +139,51 @@ export const LOGGING_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Central logging (rsyslog)',
   level: 'intermediate',
-  summary: 'How syslog messages are classified (facility and priority), how rsyslog rules route them to files and to a central server over UDP or TCP 514, and how to find the hop where messages silently disappear.',
+  summary: 'How syslog messages are classified (facility and priority), how rsyslog rules route them to files and to a central server over UDP or TCP 514, and how you find the hop where messages quietly disappear.',
   concepts: ['logs.central', 'logs.journal', 'fw.path', 'svc.listening'],
 
   what: `
 
-**Central logging** adds a network copy of each server's local logs (the systemd journal and files under /var/log, see the [systemd lesson](#/lesson/systemd/what)) on a dedicated **log server**. It depends on a route, open firewalls and a listening receiver ([Transport and DNS](#/lesson/transport/what)), and on synchronized [clocks](#/lesson/ntp/what) so that timestamps from different machines can be compared.
+Every server already keeps local logs: the systemd journal and the files under /var/log (see the [systemd lesson](#/lesson/systemd/what)). **Central logging** adds a network copy of those logs on a dedicated **log server**. Because that copy travels over the network, it depends on the same things as any other service: a route, open firewalls and a listening receiver ([Transport and DNS](#/lesson/transport/what)). It also depends on synchronized [clocks](#/lesson/ntp/what), so that you can compare timestamps from different machines.
 
 ### Problems it solves
-- **One place to look.** "Who logged in where last night" across 20 servers is one grep (or one SIEM query), not 20 SSH sessions.
-- **Correlation.** An incident across a firewall, a proxy, an application and a database needs their logs side by side.
+Why go to the trouble of a second copy? Because it gives you three things the local logs can't:
+- **One place to look.** "Who logged in where last night" across 20 servers becomes one grep (or one SIEM query), instead of 20 SSH sessions.
+- **Correlation.** When an incident touches a firewall, a proxy, an application and a database, you need their logs side by side.
 - **Alerting.** A SIEM can only alert on what it receives: brute-force attempts, sudo use, service failures.
 
 ### The pieces
-- **Messages** with a **facility** (kern, auth, authpriv, daemon, cron, user, local0–7) and a **priority** (emerg, alert, crit, err, warning, notice, info, debug).
-- **rsyslog** on every server: reads the journal, applies **rules** (selector → action), writes local files (/var/log/syslog, /var/log/auth.log) and **forwards** to the log server.
-- **The log server**: rsyslog with an **input** (imudp/imtcp on port 514) that files incoming messages per host.
+Here are the parts you'll be working with:
+- **Messages**, each with a **facility** (kern, auth, authpriv, daemon, cron, user, local0–7) and a **priority** (emerg, alert, crit, err, warning, notice, info, debug).
+- **rsyslog** on every server. It reads the journal, applies **rules** (selector → action), writes local files (/var/log/syslog, /var/log/auth.log) and **forwards** messages to the log server.
+- **The log server**: rsyslog again, this time with an **input** (imudp/imtcp on port 514) that files incoming messages per host.
 - **Transport**: syslog over UDP or TCP 514 (TLS 6514, RELP 2514).
 
 > Lab: **log01** (10.0.20.50) receives on TCP and UDP 514. **rtr01, ns1, srv01 and dock01** run rsyslog with Debian's default rules plus /etc/rsyslog.d/50-central.conf, which forwards everything over TCP with a memory queue. Simulated: rsyslog.conf and its includes (module/input, legacy $ directives, selectors with ;, none, =, !, files, @/@@ and action(type="omfwd"), templates with %HOSTNAME%/%PROGRAMNAME%, property filters, & stop), facilities derived from the program (sshd: auth, sudo/PAM: authpriv), real syslog traffic on UDP/TCP 514 through routers and firewalls, suspended/resumed actions and queues, \`logger\` and \`rsyslogd -N1\`. Simplified: forwarding happens between commands (in the background) rather than continuously, one TCP connection per batch, no TLS/RELP, no rate limiting, no log rotation.
 
 :::practice
 Q: Which component on a log server decides that messages from srv01 end up in /var/log/remote/srv01/?
-A: A **template** used by a rule on the receiver (for example with %HOSTNAME% in the path), after an **input** (imtcp/imudp) received them.
+A: A **template** used by a rule on the receiver (for example with %HOSTNAME% in the path). It acts after an **input** (imtcp/imudp) has received the messages.
 Q: Which ports are used for syslog over plain UDP/TCP, over TLS, and with RELP?
-A: **514** (UDP or TCP), **6514** (TLS), **2514** (RELP, commonly).
+A: **514** (UDP or TCP), **6514** (TLS), and **2514** (RELP, commonly).
 :::
 `,
 
   internals: `
 ### 1. Facility and priority
-Every message carries a **facility** (where it comes from) and a **priority** (how serious). Programs choose them: sshd logs to **auth** by default, sudo and PAM to **authpriv**, the kernel to **kern**, cron to **cron**, most daemons to **daemon**, \`logger\` to **user** unless told otherwise (\`-p authpriv.notice\`). On the wire they are combined into PRI = facility × 8 + severity: \`<38>\` is auth.info.
+Every message carries two labels: a **facility**, which says where it comes from, and a **priority**, which says how serious it is. The program that logs the message chooses them. sshd logs to **auth** by default, sudo and PAM to **authpriv**, the kernel to **kern**, cron to **cron**, and most daemons to **daemon**. \`logger\` uses **user** unless you tell it otherwise (\`-p authpriv.notice\`).
+
+On the wire, the two are combined into one number: PRI = facility × 8 + severity. So \`<38>\` is auth.info.
 
 :::practice
 Q: A message from facility daemon (3) with severity err (3) is sent over the network. Which PRI value is at its start?
-A: PRI = facility × 8 + severity = 3 × 8 + 3 = **27**, written \`<27>\`.
+A: PRI = facility × 8 + severity = 3 × 8 + 3 = **27**, so it's written \`<27>\`.
 Q: A script logs with \`logger "backup done"\` and nothing else. Which facility and priority does the message get?
-A: **user.notice** (logger's defaults). Use \`-p\` to choose another, for example \`-p local0.info\`.
+A: **user.notice**, which are logger's defaults. Use \`-p\` to choose another, for example \`-p local0.info\`.
 :::
 
 ### 2. Rules: selector → action
-\`/etc/rsyslog.conf\` (and files in /etc/rsyslog.d, included where \`$IncludeConfig\` appears) contains rules, applied **in order**; every matching rule acts.
+Where do messages go once they're classified? That's decided by rules. \`/etc/rsyslog.conf\` (and the files in /etc/rsyslog.d, included where \`$IncludeConfig\` appears) contains rules, applied **in order**, and every rule that matches acts. The left side of a rule is the selector. Here's how to read the common forms:
 | Selector | Matches |
 |---|---|
 | \`*.*\` | everything |
@@ -189,61 +193,64 @@ A: **user.notice** (logger's defaults). Use \`-p\` to choose another, for exampl
 | \`mail.=info\` | exactly info |
 | \`:fromhost-ip, !isequal, "127.0.0.1"\` | property filter: messages received from other hosts |
 
-Actions: a file (\`-/var/log/syslog\`, the dash means "do not sync after every line"), a template file (\`?RemoteLogs\`), forwarding (\`@host:514\` UDP, \`@@host:514\` TCP, or \`action(type="omfwd" ...)\`), or \`stop\` (end processing for this message). \`&\` adds another action to the previous rule.
+The right side is the action. It can be a file (\`-/var/log/syslog\`, where the dash means "do not sync after every line"), a template file (\`?RemoteLogs\`), forwarding (\`@host:514\` for UDP, \`@@host:514\` for TCP, or \`action(type="omfwd" ...)\`), or \`stop\`, which ends processing for this message. A line starting with \`&\` adds another action to the previous rule.
 
 :::practice
 Q: Which messages does \`kern.err\` match: kern.warning, kern.crit, mail.err?
-A: Only **kern.crit**: the selector matches kern at err **or more severe**. warning is less severe, and mail is another facility.
+A: Only **kern.crit**. The selector matches kern at err **or more severe**: warning is less severe, and mail is another facility.
 Q: A rule is \`*.*;mail.none -/var/log/syslog\`. Do mail messages reach /var/log/syslog?
 A: **No.** \`mail.none\` excludes the mail facility from that rule.
 :::
 
 ### 3. Forwarding: UDP or TCP, and what happens on failure
-- **UDP** (\`@\`): one datagram per message, no connection, no acknowledgement. If the server is down, blocked, or not listening on UDP, messages vanish and the sender never knows (the server may answer with ICMP port unreachable, which rsyslog ignores).
-- **TCP** (\`@@\`, \`protocol="tcp"\`): the sender knows when it cannot connect. rsyslog logs "cannot connect to log01.corp.lab:514: Connection timed out" (dropped by a firewall) or "Connection refused" (nothing listening) and **suspends** the action, retrying later ("resumed" when it works again).
-- **Queues**: by default an action has a "direct" queue: while it is suspended, messages for it are **discarded**. \`queue.type="LinkedList"\` (memory) or a disk-assisted queue (\`queue.filename=\`) keep them and deliver the backlog after the outage; \`action.resumeRetryCount="-1"\` retries forever.
+The choice of transport decides what happens when the log server can't be reached, so let's compare them:
+- **UDP** (\`@\`): one datagram per message, with no connection and no acknowledgement. If the server is down, blocked, or not listening on UDP, messages vanish and the sender never knows. (The server may answer with ICMP port unreachable, but rsyslog ignores that.)
+- **TCP** (\`@@\`, \`protocol="tcp"\`): here the sender knows when it can't connect. rsyslog logs "cannot connect to log01.corp.lab:514: Connection timed out" (dropped by a firewall) or "Connection refused" (nothing listening), and it **suspends** the action. It retries later, and logs "resumed" when it works again.
+- **Queues**: what happens to messages while an action is suspended? By default an action has a "direct" queue, and that means they're **discarded**. A \`queue.type="LinkedList"\` (in memory) or a disk-assisted queue (\`queue.filename=\`) keeps them and delivers the backlog after the outage. \`action.resumeRetryCount="-1"\` makes it retry forever.
 
 :::practice
 Q: A sender forwards with \`*.* @@log01:514\` (no queue settings). log01 is down for 10 minutes. What happens to the messages from those 10 minutes?
-A: They are **discarded**: the action is suspended, and the default direct queue throws away messages while it is suspended. Add a LinkedList or disk-assisted queue to keep them.
+A: They're **discarded**. The action is suspended, and the default direct queue throws away messages while it's suspended. Add a LinkedList or disk-assisted queue to keep them.
 Q: Which sender message tells you a firewall dropped the TCP connection to the log server, and which tells you nothing listens?
-A: "cannot connect … **Connection timed out**" (dropped); "**Connection refused**" (nothing listening on that port).
+A: "cannot connect … **Connection timed out**" means dropped, and "**Connection refused**" means nothing is listening on that port.
 :::
 
 ### 4. The receiver
-The log server needs a **module and an input**: \`module(load="imtcp")\` then \`input(type="imtcp" port="514")\` (imudp for UDP). An input without its module is a configuration error that rsyslog reports and **skips**: the daemon runs, logs locally, and listens on nothing. A template names the files:
+Now the other end. The log server needs a **module and an input**: \`module(load="imtcp")\`, then \`input(type="imtcp" port="514")\` (imudp for UDP). Order matters here. An input without its module is a configuration error that rsyslog reports and then **skips**, so the daemon runs, logs locally, and listens on nothing.
+
+Next, a template names the files that remote messages go into. Here's what that looks like:
 \`\`\`
 template(name="RemoteLogs" type="string" string="/var/log/remote/%HOSTNAME%/%PROGRAMNAME%.log")
 :fromhost-ip, !isequal, "127.0.0.1" ?RemoteLogs
 & stop
 \`\`\`
-Without \`& stop\`, remote messages continue to the default rules and also land in the server's own /var/log/syslog.
+Notice the last line. Without \`& stop\`, remote messages carry on to the default rules, and they also land in the server's own /var/log/syslog.
 
 :::practice
 Q: log01 receives remote messages correctly into /var/log/remote/HOST/, but they also appear in log01's own /var/log/syslog. What is missing?
-A: An \`& stop\` line after the template action, so remote messages stop there instead of continuing to the default rules.
+A: An \`& stop\` line after the template action, so that remote messages stop there instead of continuing to the default rules.
 Q: Which two lines does a log server need to receive syslog over UDP 514?
 A: \`module(load="imudp")\` and \`input(type="imudp" port="514")\`.
 :::
 
 ### 5. rsyslog is forgiving, which hides mistakes
-A bad line does not stop rsyslog: it logs the error and runs without that part. A forwarding rule with a typo, an input without its module, a selector that excludes the facility you care about: all produce a running, "active" service that silently does less than intended. Always run \`rsyslogd -N1\` and test end to end with \`logger\`.
+A bad line doesn't stop rsyslog. It logs the error and runs without that part. That sounds helpful, but think about what it means: a forwarding rule with a typo, an input without its module, or a selector that excludes the facility you care about all produce a running, "active" service that quietly does less than you intended. So always run \`rsyslogd -N1\`, and test end to end with \`logger\`.
 
 :::practice
 Q: rsyslog is "active (running)" after you edited its configuration. Does that prove the new forwarding rule works?
-A: **No.** rsyslog skips bad parts and keeps running. Check with \`rsyslogd -N1\` and test end to end with \`logger\` and the receiver's files.
+A: **No.** rsyslog skips bad parts and keeps running. Check with \`rsyslogd -N1\`, and test end to end with \`logger\` and the receiver's files.
 Q: Which command checks the rsyslog configuration for errors without restarting it?
 A: \`rsyslogd -N1\`.
 :::
 
 ### 6. Security
-Plain syslog is unauthenticated: anyone who reaches port 514 can send messages claiming to be any host. Limit the receiver's firewall to the sender networks, prefer TCP (UDP sources are trivially spoofed), use TLS for untrusted paths, keep the log server's access separate from the servers it protects, and keep clocks synchronized.
+Plain syslog is unauthenticated. Anyone who can reach port 514 can send messages claiming to be any host. So how do you protect it? Limit the receiver's firewall to the sender networks, and prefer TCP (UDP sources are trivially spoofed). Use TLS for untrusted paths. Keep access to the log server separate from the servers it protects, and keep clocks synchronized.
 
 :::practice
 Q: Why can a log line on log01 that claims to come from srv01 not be fully trusted with plain UDP syslog?
-A: Syslog is **unauthenticated** and UDP sources are easy to spoof: anyone who can reach port 514 can send a message claiming to be srv01.
+A: Syslog is **unauthenticated**, and UDP sources are easy to spoof: anyone who can reach port 514 can send a message claiming to be srv01.
 Q: Name two ways to limit who can write to the central log server.
-A: Allow port 514 in the receiver's **firewall** only from the sender networks; use **TCP with TLS** (or at least TCP) instead of UDP.
+A: Allow port 514 in the receiver's **firewall** only from the sender networks, and use **TCP with TLS** (or at least TCP) instead of UDP.
 :::
 
 `,
@@ -293,11 +300,11 @@ A: Allow port 514 in the receiver's **firewall** only from the sender networks; 
   ],
 
   configIntro: `
-Configuration lives at both ends:
+Logging has configuration at both ends, and you'll need to check each one:
 - **On every sender**: the forwarding rule (selector + action), its transport (@ UDP, @@ / protocol="tcp" TCP) and its queue.
 - **On the log server**: the modules and inputs (what it listens on), the template and filter that file remote messages, and the firewall.
 
-Validate with \`rsyslogd -N1\` before every restart: rsyslog skips what it cannot parse and keeps running.
+Validate with \`rsyslogd -N1\` before every restart. Why every time? Because rsyslog skips what it can't parse and keeps running, so a broken line won't stop it.
 `,
 
   configFiles: [
@@ -324,33 +331,34 @@ Validate with \`rsyslogd -N1\` before every restart: rsyslog skips what it canno
 
   operateIntro: `
 ### Before you change logging
-- Validate (\`rsyslogd -N1\`), restart, then **prove** delivery with a \`logger\` test from a sender, for the facility that matters (authpriv).
-- A restart of a sender drops what its memory queue holds; restart the log server only when the senders have queues.
+Two things to keep in mind whenever you touch the logging setup:
+- Validate (\`rsyslogd -N1\`), restart, and then **prove** delivery with a \`logger\` test from a sender. Use the facility that matters (authpriv), not any facility.
+- Restarting a sender drops whatever its memory queue holds. So restart the log server only when the senders have queues to hold messages in the meantime.
 
 :::practice
 Q: After changing the forwarding rule on a sender, how do you prove that authentication messages now reach the log server?
-A: Send a test with the right facility, for example \`logger -p authpriv.notice -t test probe\`, and find it in the receiver's file for that host.
+A: Send a test with the right facility, for example \`logger -p authpriv.notice -t test probe\`, and then find it in the receiver's file for that host.
 Q: Why can restarting a sender lose messages even when forwarding uses TCP with a memory queue?
-A: A **memory** queue lives in the process: whatever it holds at the moment of the restart is gone. (A disk-assisted queue survives.)
+A: A **memory** queue lives inside the process, so whatever it holds at the moment of the restart is gone. (A disk-assisted queue survives.)
 :::
 
 `,
   troubleshootingIntro: `
 ### Follow one message from start to finish
-The easiest way to troubleshoot logging is to create a test message yourself and follow it: into the local log, out of the sender, across the network, into the receiver, and into a file.
+The easiest way to troubleshoot logging is to create a test message yourself and follow it: into the local log, out of the sender, across the network, into the receiver, and into a file. Let's take those hops one by one:
 
 1. **Local.** Run \`logger -t test probe\` on the sending server. Does the message appear in the journal and in /var/log/syslog? If not, the problem is on the sender itself.
-2. **The sender's forwarding.** \`journalctl -u rsyslog\` shows whether rsyslog suspended the forwarding action, and why (a timeout, or connection refused). Check the forwarding rule too: UDP or TCP? Does its selector include this kind of message?
-3. **The receiver.** \`ss -tulnp\` (is rsyslog listening on 514?), \`rsyslogd -N1\` (are the input modules loaded and the configuration valid?), \`nft list ruleset\` (is port 514 allowed?), \`tcpdump -n port 514\` (do the messages arrive?).
-4. **Filing.** \`ls -l /var/log/remote/HOST/\` shows where the message was written. It may have arrived and simply been filed under another name.
+2. **The sender's forwarding.** \`journalctl -u rsyslog\` shows whether rsyslog suspended the forwarding action, and why (a timeout, or connection refused). Check the forwarding rule too: is it UDP or TCP? Does its selector include this kind of message?
+3. **The receiver.** Run \`ss -tulnp\` (is rsyslog listening on 514?), \`rsyslogd -N1\` (are the input modules loaded and the configuration valid?), \`nft list ruleset\` (is port 514 allowed?) and \`tcpdump -n port 514\` (do the messages arrive?).
+4. **Filing.** \`ls -l /var/log/remote/HOST/\` shows where the message was written. It may have arrived and been filed under another name.
 
-The usual symptom is **silence**, not an error: UDP gives no feedback, a selector can leave messages out, and rsyslog can skip a configuration line it does not understand. Messages can go missing **without any error anywhere**, so monitor for hosts that stop sending.
+What will you usually see when logging breaks? **Silence**, not an error. UDP gives no feedback, a selector can leave messages out, and rsyslog can skip a configuration line it doesn't understand. Messages can go missing **without any error anywhere**, which is why you monitor for hosts that stop sending.
 
 :::practice
 Q: \`logger -t test probe\` on srv01 appears in srv01's own journal, but never on log01. \`journalctl -u rsyslog\` on srv01 shows "action suspended … Connection refused". Which gate failed?
-A: The **receiver**: something answered but nothing listens on 514 there (a missing input or module, or rsyslog not running). Check \`ss -tulnp\` and \`rsyslogd -N1\` on log01.
+A: The **receiver**. Something answered, but nothing listens on 514 there (a missing input or module, or rsyslog not running). Check \`ss -tulnp\` and \`rsyslogd -N1\` on log01.
 Q: Messages from one server stopped arriving last week and nobody noticed. Why is that typical of central logging, and what prevents it?
-A: Logging fails **silently** (UDP loss, selectors, skipped lines). Monitor for hosts that **stop sending**.
+A: Logging fails **silently** (UDP loss, selectors, skipped lines), so nobody gets an error. What prevents it is monitoring for hosts that **stop sending**.
 :::
 
 `,
@@ -381,52 +389,52 @@ A: Logging fails **silently** (UDP loss, selectors, skipped lines). Monitor for 
 // --- Primer -------------------------------------------------------------------------
 
 export const LOGGING_PRIMER: Primer = {
-  oneLiner: 'Every server writes log messages; **central logging** sends a copy of each one, as it happens, to a **log server**, so the evidence survives and can be searched in one place. On Linux, **rsyslog** decides which messages go where (rules) and forwards them over **syslog** (UDP or TCP port 514).',
+  oneLiner: 'Every server writes log messages. **Central logging** sends a copy of each one, as it happens, to a **log server**, so the evidence survives and you can search it in one place. On Linux, **rsyslog** decides which messages go where (its rules) and forwards them over **syslog** (UDP or TCP port 514).',
   analogy: `
-Each office keeps a logbook at its front desk. If a burglar tears pages out, or the office burns down, the record is gone: so every entry is also photocopied and mailed to head office's archive.
+Picture an office that keeps a logbook at its front desk. If a burglar tears pages out, or the office burns down, the record is gone. So every entry is also photocopied and mailed to head office's archive.
 
-The front desk follows a sorting list ("security entries go in the red binder, everything else in the blue one; copies of everything to head office"). If the list says "everything except security", head office never sees a break-in. If the mail is sent as postcards (UDP), lost cards are simply gone; if it is sent by registered letter (TCP), the desk notices when head office stops signing for them.`,
+The front desk follows a sorting list: "security entries go in the red binder, everything else in the blue one; copies of everything to head office". Now see what can go wrong. If the list says "everything except security", head office never sees a break-in. If the mail is sent as postcards (UDP), lost cards are gone and nobody knows. If it's sent by registered letter (TCP), the desk notices when head office stops signing for them.`,
   ideas: [
     {
       title: 'Facility and priority classify every message',
-      explain: 'The facility says what kind of program sent it (auth, authpriv, kern, cron, daemon, user...), the priority how serious it is (emerg ... debug). Rules select on both.',
-      example: 'sshd logs "Accepted password for alice" as auth.info, so it goes to /var/log/auth.log on srv01. `logger -p authpriv.notice -t test "hi"` creates a test message in the same family.',
+      explain: 'The facility says what kind of program sent the message (auth, authpriv, kern, cron, daemon, user...), and the priority says how serious it is (emerg ... debug). Rules select on both.',
+      example: 'sshd logs "Accepted password for alice" as auth.info, so on srv01 it goes to /var/log/auth.log. If you want a test message in the same family, `logger -p authpriv.notice -t test "hi"` creates one.',
     },
     {
       title: 'Rules: selector → action, in order',
-      explain: 'Each line picks messages and does something with them: write a file, forward, or stop. All matching rules act.',
-      example: 'Debian\'s "*.*;auth,authpriv.none -/var/log/syslog" sends everything except authentication to /var/log/syslog; srv01\'s 50-central.conf forwards "*.*" to log01.',
+      explain: 'Each rule line picks some messages and does something with them: write a file, forward them, or stop. Every rule that matches acts, not only the first.',
+      example: 'Debian\'s "*.*;auth,authpriv.none -/var/log/syslog" sends everything except authentication to /var/log/syslog. Meanwhile srv01\'s 50-central.conf forwards "*.*" to log01.',
     },
     {
       title: 'UDP loses quietly, TCP complains',
-      explain: '`@host` forwards over UDP: nobody notices lost messages. `@@host` (TCP) fails visibly: the sender logs "cannot connect" and suspends the action; with a queue it delivers the backlog later.',
-      example: 'When log01\'s firewall dropped port 514, srv01 logged "cannot connect to log01.corp.lab:514: Connection timed out" and "action ... suspended"; after the fix, the queued messages arrived.',
+      explain: '`@host` forwards over UDP, and nobody notices lost messages. `@@host` (TCP) fails visibly: the sender logs "cannot connect" and suspends the action. With a queue, it delivers the backlog later.',
+      example: 'When log01\'s firewall dropped port 514, srv01 logged "cannot connect to log01.corp.lab:514: Connection timed out" and "action ... suspended". After the fix, the queued messages arrived.',
     },
     {
       title: 'The server needs an input and a place to put things',
-      explain: 'log01 listens because of `module(load="imtcp")` + `input(type="imtcp" port="514")`, and files remote messages with a template: /var/log/remote/HOST/PROGRAM.log.',
-      example: '`ss -tulnp` on log01 shows rsyslogd on 514; `ls /var/log/remote/` lists dock01, ns1, rtr01, srv01.',
+      explain: 'log01 listens because of `module(load="imtcp")` + `input(type="imtcp" port="514")`. It then files remote messages with a template: /var/log/remote/HOST/PROGRAM.log.',
+      example: 'You can check both halves: `ss -tulnp` on log01 shows rsyslogd on 514, and `ls /var/log/remote/` lists dock01, ns1, rtr01 and srv01.',
     },
   ],
   walkthrough: {
     title: 'Following one test message from srv01 to log01',
     steps: [
-      { label: 'Write it', detail: 'On srv01: `logger -t test "central logging test"`.' },
-      { label: 'Local copy', detail: '`tail -n 1 /var/log/syslog` on srv01 shows it (Debian\'s rules).' },
-      { label: 'Forwarding', detail: '50-central.conf sends *.* to log01 over TCP; `journalctl -u rsyslog` shows no "suspended".' },
-      { label: 'Arrival', detail: 'On log01, rsyslogd receives it on TCP 514 (`tcpdump -n port 514` shows the connection).' },
-      { label: 'Filed', detail: '`tail /var/log/remote/srv01/test.log` on log01 shows the line with srv01\'s host name and time.' },
+      { label: 'Write it', detail: 'On srv01, create the message: `logger -t test "central logging test"`.' },
+      { label: 'Local copy', detail: '`tail -n 1 /var/log/syslog` on srv01 shows it, because Debian\'s rules write it there.' },
+      { label: 'Forwarding', detail: '50-central.conf sends *.* to log01 over TCP. `journalctl -u rsyslog` shows no "suspended", so forwarding is working.' },
+      { label: 'Arrival', detail: 'On log01, rsyslogd receives it on TCP 514. `tcpdump -n port 514` lets you see the connection.' },
+      { label: 'Filed', detail: 'On log01, `tail /var/log/remote/srv01/test.log` shows the line with srv01\'s host name and time.' },
     ],
   },
   misconceptions: [
-    { myth: 'If rsyslog is "active", logging works.', truth: 'rsyslog skips broken configuration lines and keeps running. Test end to end with logger.' },
-    { myth: 'No error on the sender means the messages arrived.', truth: 'UDP forwarding and excluding selectors lose messages without any error.' },
-    { myth: 'Central logs are trustworthy by default.', truth: 'Plain syslog is unauthenticated: restrict who can send, prefer TCP/TLS, and keep clocks synchronized.' },
+    { myth: 'If rsyslog is "active", logging works.', truth: 'rsyslog skips broken configuration lines and keeps running, so "active" proves little. Test end to end with logger.' },
+    { myth: 'No error on the sender means the messages arrived.', truth: 'UDP forwarding and excluding selectors both lose messages without any error.' },
+    { myth: 'Central logs are trustworthy by default.', truth: 'Plain syslog is unauthenticated. Restrict who can send, prefer TCP/TLS, and keep clocks synchronized.' },
   ],
   checks: [
-    { q: 'Which facility does sshd log to on Debian, and which local file gets it?', a: 'auth; /var/log/auth.log.' },
-    { q: 'What is the difference between "*.* @log01:514" and "*.* @@log01:514"?', a: 'One @ forwards over UDP, two @@ over TCP.' },
-    { q: 'A sender logs "Connection refused" for log01:514. What is the first thing to check on log01?', a: 'Whether anything listens on 514 (ss -tulnp), and rsyslogd -N1 for a missing module/input.' },
+    { q: 'Which facility does sshd log to on Debian, and which local file gets it?', a: 'auth, and it goes to /var/log/auth.log.' },
+    { q: 'What is the difference between "*.* @log01:514" and "*.* @@log01:514"?', a: 'One @ forwards over UDP, and two @@ forward over TCP.' },
+    { q: 'A sender logs "Connection refused" for log01:514. What is the first thing to check on log01?', a: 'Whether anything listens on 514 (ss -tulnp). Then run rsyslogd -N1 to look for a missing module/input.' },
     { q: 'What happens to messages while a TCP forwarding action without a queue is suspended?', a: 'They are discarded.' },
   ],
 };

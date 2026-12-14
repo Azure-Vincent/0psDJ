@@ -116,85 +116,87 @@ export const GPO_LESSON: Lesson = {
   moduleId: 'C',
   title: 'Group Policy',
   level: 'intermediate',
-  summary: 'How GPOs, links and OUs decide which computers get which settings; LSDOU order, Block Inheritance and Enforced; security filtering with the computer\'s token; SYSVOL; and how gpupdate and gpresult tell you what applied and why something did not.',
+  summary: `How GPOs, links and OUs decide which computers get which settings, and what LSDOU order, Block Inheritance and Enforced do to that decision. You'll also see how security filtering uses the computer's token, where SYSVOL fits in, and how gpupdate and gpresult tell you what applied and why something did not.`,
   concepts: ['ad.gpo', 'ad.dns', 'fw.path'],
 
   what: `
-**Group Policy** configures the computers and users of an [Active Directory](#/lesson/ad-kerberos/what) domain from one place: a setting is defined once and every member applies it by itself.
+**Group Policy** is how you configure the computers and users of an [Active Directory](#/lesson/ad-kerberos/what) domain from one place. You define a setting once, and every member applies it by itself.
 
-An **organizational unit** (OU) is a folder in the directory that holds computers or users, for example OU=Servers. Members fetch policy from a domain controller, so it depends on DC location (DNS), Kerberos and SMB. Local changes are overwritten at the next refresh.
+You need one term before we go further. An **organizational unit** (OU) is a folder in the directory that holds computers or users, for example OU=Servers. Members fetch their policy from a domain controller, so Group Policy depends on DC location (DNS), Kerberos and SMB. And if someone changes a policy setting locally, that change is overwritten at the next refresh.
 
 ### The pieces
-- **GPOs**: settings (here: registry-based policies and firewall rules), stored partly in AD and partly in **SYSVOL** on every DC.
-- **OUs and links**: computers in the default **CN=Computers** container can only get domain-linked GPOs.
-- **Security filtering**: who may read and apply a GPO.
-- **The client**: processes policy at startup, every 90 minutes (with a random offset) and on \`gpupdate\`.
+- **GPOs**: these hold the settings (here: registry-based policies and firewall rules). They're stored partly in AD and partly in **SYSVOL** on every DC.
+- **OUs and links**: a link is what puts a GPO onto a container. Computers that sit in the default **CN=Computers** container can only get domain-linked GPOs.
+- **Security filtering**: this decides who may read and apply a GPO.
+- **The client**: it processes policy at startup, every 90 minutes (with a random offset) and whenever you run \`gpupdate\`.
 
-> Lab: **dc01** is the DC of ad.corp.lab and has the Group Policy Management tools (GroupPolicy module); **win01** becomes a member. The tickets add OU=Servers and GPOs such as "Server Baseline" (a firewall rule allowing monitoring pings). Simulated: OUs, GPOs with registry policies (Set-GPRegistryValue) and firewall rules (New-NetFirewallRule -PolicyStore), links (enabled, enforced, order), Block Inheritance, security filtering (Get-/Set-GPPermission), processing at startup and on gpupdate with events 1500/1502/1058/1129/1055/1006, gpresult /r, Get-NetFirewallRule -PolicyStore RSOP. Not simulated: User Configuration, WMI filters, sites, loopback processing, security templates, software installation, GPMC's GUI.
+> Lab: **dc01** is the DC of ad.corp.lab and has the Group Policy Management tools (GroupPolicy module); **win01** becomes a member. The tickets add OU=Servers and GPOs such as "Server Baseline" (a firewall rule allowing monitoring pings). Here's what is simulated: OUs, GPOs with registry policies (Set-GPRegistryValue) and firewall rules (New-NetFirewallRule -PolicyStore), links (enabled, enforced, order), Block Inheritance, security filtering (Get-/Set-GPPermission), processing at startup and on gpupdate with events 1500/1502/1058/1129/1055/1006, gpresult /r, Get-NetFirewallRule -PolicyStore RSOP. And what is not simulated: User Configuration, WMI filters, sites, loopback processing, security templates, software installation, GPMC's GUI.
 
 :::practice
-Q: A new server joined without -OUPath gets no settings from the "Server Baseline" GPO linked to OU=Servers. Which piece explains it?
-A: **OUs and links**: it sits in CN=Computers, which is not an OU and only receives domain-linked GPOs.
-Q: When does a domain member process computer policy?
-A: At **startup**, every **90 minutes** (with a random offset) and when you run \`gpupdate\`.
+Q: A new server was joined without -OUPath, and it gets no settings from the "Server Baseline" GPO linked to OU=Servers. Which piece explains that?
+A: **OUs and links**: the server sits in CN=Computers, which is not an OU and only receives domain-linked GPOs.
+Q: When does a domain member process its computer policy?
+A: At **startup**, every **90 minutes** (with a random offset) and whenever you run \`gpupdate\`.
 :::
 
 `,
 
   internals: `
 ### 1. Two halves of a GPO
-The **Group Policy container** is an AD object (CN={GUID},CN=Policies,CN=System,DC=ad,DC=corp,DC=lab) with the name, status, version and permissions. The **Group Policy template** is a folder in SYSVOL (\\\\ad.corp.lab\\SYSVOL\\ad.corp.lab\\Policies\\{GUID}) with gpt.ini and the settings files. Clients read the first over LDAP and the second over **SMB (445)**.
+A GPO isn't stored in one place. It has two halves, and a client reads each one differently.
+
+The **Group Policy container** is an AD object (CN={GUID},CN=Policies,CN=System,DC=ad,DC=corp,DC=lab) that holds the name, status, version and permissions. The **Group Policy template** is a folder in SYSVOL (\\\\ad.corp.lab\\SYSVOL\\ad.corp.lab\\Policies\\{GUID}) that holds gpt.ini and the settings files. Clients read the first over LDAP and the second over **SMB (445)**. That's why one half can be readable while the other is not.
 
 :::practice
-Q: Clients can read the list of GPOs, but processing fails reading gpt.ini. Which half of the GPO could not be read, and over which protocol?
-A: The **Group Policy template** in SYSVOL, read over **SMB (445)**. The container half (read over LDAP) worked.
+Q: Clients can read the list of GPOs, but processing fails when it reads gpt.ini. Which half of the GPO couldn't be read, and over which protocol?
+A: The **Group Policy template** in SYSVOL, which is read over **SMB (445)**. The container half (read over LDAP) worked.
 Q: Where is a GPO's version number stored?
-A: In both halves: in the AD container object and in gpt.ini in SYSVOL. When they differ, SYSVOL replication is behind.
+A: In both halves: in the AD container object and in gpt.ini in SYSVOL. When the two differ, SYSVOL replication is behind.
 :::
 
 ### 2. Scope: links and OUs
-A GPO does nothing until it is **linked** (gPLink) to a site, the domain or an OU. A computer gets the GPOs linked to the containers **above it**. Its location is its DN:
+A GPO does nothing until it is **linked** (gPLink) to a site, the domain or an OU. So which GPOs does a computer get? The ones linked to the containers **above it**. And you can read where a computer sits straight from its DN:
 \`\`\`
 CN=WIN01,OU=Servers,DC=ad,DC=corp,DC=lab   → domain links + OU=Servers links
 CN=WIN01,CN=Computers,DC=ad,DC=corp,DC=lab → domain links only (CN=Computers is not an OU)
 \`\`\`
-Joining without \`-OUPath\` leaves computers in CN=Computers: \`Move-ADObject\` (or \`Add-Computer -OUPath\`) puts them where their policy is.
+Notice the second line. If you join a computer without \`-OUPath\`, it stays in CN=Computers, where no OU link can reach it. \`Move-ADObject\` (or \`Add-Computer -OUPath\` at join time) puts it where its policy is.
 
 :::practice
 Q: A computer's DN is \`CN=PC22,OU=Sales,OU=Staff,DC=ad,DC=corp,DC=lab\`. Links on which containers can apply to it?
 A: The domain, **OU=Staff** and **OU=Sales** (plus local policy and the site).
 Q: A new server was joined without -OUPath. Which GPOs can it receive?
-A: Only **domain-linked** ones: it sits in CN=Computers, which is not an OU and cannot have links.
+A: Only the **domain-linked** ones: it sits in CN=Computers, which is not an OU and cannot have links.
 :::
 
 ### 3. Order and precedence: LSDOU
-Policy is applied **L**ocal, **S**ite, **D**omain, then each **O**U from the top down: later wins, so the closest OU has the last word. Within one container, link order 1 has the highest precedence. Two exceptions:
+Several GPOs can reach the same computer, so the order matters. Policy is applied **L**ocal, **S**ite, **D**omain, then each **O**U from the top down. A later GPO wins over an earlier one, so the closest OU has the last word. Within one container, link order 1 has the highest precedence. There are two exceptions to remember:
 - **Block Inheritance** on an OU drops the links of the containers above it...
 - ...except **Enforced** links, which pass Block Inheritance and win over everything below them.
 
-\`Get-GPInheritance -Target OU\` shows the links that reach an OU, highest precedence first.
+When you want to see the outcome for one OU, \`Get-GPInheritance -Target OU\` shows the links that reach it, highest precedence first.
 
 :::practice
-Q: The domain GPO sets the screen lock to 10 minutes; a GPO on OU=Staff sets 5 minutes. A PC is in OU=Staff. Which value wins?
-A: **5 minutes**: the OU is applied after the domain, and later wins.
-Q: OU=Lab blocks inheritance. The domain has GPO A (normal link) and GPO B (enforced link). Which of them reach computers in OU=Lab?
-A: Only **GPO B**: Block Inheritance drops A, but enforced links pass it.
+Q: The domain GPO sets the screen lock to 10 minutes, and a GPO on OU=Staff sets it to 5 minutes. A PC is in OU=Staff. Which value wins?
+A: **5 minutes**: the OU is applied after the domain, and the later one wins.
+Q: OU=Lab blocks inheritance. The domain has GPO A (normal link) and GPO B (enforced link). Which of them reach the computers in OU=Lab?
+A: Only **GPO B**: Block Inheritance drops A, but enforced links pass through it.
 :::
 
 ### 4. Security filtering and the computer's token
-A GPO applies to a computer only if the computer has **Read and Apply** (GpoApply) on it, through any of its groups. By default Authenticated Users has Apply. To target a group: give the group GpoApply and lower Authenticated Users to **GpoRead** (do not remove it: since MS16-072 computers must be able to read every GPO, or it becomes "Inaccessible").
+Being in scope isn't enough. A GPO applies to a computer only if the computer has **Read and Apply** (GpoApply) on it, through any of its groups. By default Authenticated Users has Apply, so every computer in scope qualifies. To target one group instead, give that group GpoApply and lower Authenticated Users to **GpoRead**. Don't remove Authenticated Users: since MS16-072 computers must be able to read every GPO, or it becomes "Inaccessible".
 
-The computer's groups are taken from its **Kerberos ticket**, obtained when it starts. Adding a computer to a group takes effect at its **next restart** (or after purging its tickets: \`klist -li 0x3e7 purge\`): gpupdate alone keeps saying "Denied (Security)".
+Where does the computer get its list of groups? From its **Kerberos ticket**, which it obtains when it starts. So when you add a computer to a group, the change takes effect at its **next restart** (or after you purge its tickets: \`klist -li 0x3e7 purge\`). Until then, running gpupdate alone keeps saying "Denied (Security)".
 
 :::practice
-Q: You removed Authenticated Users from a GPO's permissions entirely and gave Apply to one group. What happens on computers outside that group?
-A: They cannot **read** the GPO, so it shows as "Inaccessible" (since MS16-072 computers must be able to read every GPO). Give Authenticated Users **GpoRead** instead of removing it.
-Q: A computer was added to a filtering group. Without rebooting it, how can it get a ticket with the new group?
-A: Purge the computer's tickets: \`klist -li 0x3e7 purge\`, then \`gpupdate /force\`.
+Q: You removed Authenticated Users from a GPO's permissions entirely and gave Apply to one group. What happens on the computers outside that group?
+A: They can't **read** the GPO, so it shows as "Inaccessible" (since MS16-072 computers must be able to read every GPO). Give Authenticated Users **GpoRead** instead of removing it.
+Q: A computer was added to a filtering group. Without rebooting it, how can it get a ticket that has the new group?
+A: Purge the computer's tickets with \`klist -li 0x3e7 purge\`, then run \`gpupdate /force\`.
 :::
 
 ### 5. Processing and its failures
-At startup, every ~90 minutes and on \`gpupdate\`:
+Now let's put the steps in order. At startup, every ~90 minutes and on \`gpupdate\`, the client goes through these, and each one can fail in its own way:
 | Step | Failure | Shows as |
 |---|---|---|
 | Find a DC (DNS SRV), bind (Kerberos) | DNS, network, KDC, clock, trust | event 1129, 1055, 1006; "lack of network connectivity", "could not resolve", "LDAP Bind" |
@@ -203,22 +205,22 @@ At startup, every ~90 minutes and on \`gpupdate\`:
 | Read gpt.ini, Registry.pol from SYSVOL | SMB 445 blocked, replication | event 1058 "attempted to read the file ... gpt.ini" |
 | Apply | conflicts | gpresult precedence |
 
-When processing fails, the settings of the last successful run stay in place. When a GPO **stops** applying (unlinked, filtered, moved out of scope), its registry policies and firewall rules are **removed** at the next processing.
+There are two different outcomes here, and it's worth keeping them apart. When processing fails, the settings of the last successful run stay in place. But when a GPO **stops** applying (it was unlinked, filtered, or the computer moved out of scope), its registry policies and firewall rules are **removed** at the next processing.
 
 :::practice
-Q: A GPO that set a firewall rule was unlinked. What happens to the rule on the computers?
-A: It is **removed** at their next processing, because the GPO no longer applies.
-Q: Group Policy processing fails because the DC cannot be reached. Do the computers lose their policy settings?
+Q: A GPO that set a firewall rule was unlinked. What happens to that rule on the computers?
+A: It is **removed** at their next processing, because the GPO no longer applies to them.
+Q: Group Policy processing fails because the DC can't be reached. Do the computers lose their policy settings?
 A: **No.** The settings from the last successful run stay in place until processing works again.
 :::
 
 ### 6. Reading gpresult
-\`gpresult /r /scope computer\` shows the computer's DN, the DC that delivered policy, the **applied** GPOs (highest precedence first), the GPOs **filtered out** with the reason, and the computer's security groups (as of its last startup). That is usually enough to place the fault in one of the rows above.
+\`gpresult /r /scope computer\` is the report you'll read most often. It shows the computer's DN, the DC that delivered policy, the **applied** GPOs (highest precedence first), the GPOs **filtered out** with the reason, and the computer's security groups (as of its last startup). That is usually enough to place the fault in one of the rows of the table above.
 
 :::practice
-Q: In \`gpresult /r /scope computer\`, a GPO is listed under "filtered out" with "Denied (Security)". What does it tell you?
+Q: In \`gpresult /r /scope computer\`, a GPO is listed under "filtered out" with "Denied (Security)". What does that tell you?
 A: The GPO is in scope (linked above the computer), but **security filtering** excludes it: the computer's groups do not have Apply.
-Q: A GPO you expect does not appear in gpresult at all, neither applied nor filtered. Where do you look?
+Q: A GPO you expect doesn't appear in gpresult at all, neither applied nor filtered. Where do you look?
 A: At **scope**: the computer is in the wrong OU, the link is disabled, or Block Inheritance removes it.
 :::
 
@@ -248,11 +250,11 @@ A: At **scope**: the computer is in the wrong OU, the link is disabled, or Block
   ],
 
   configIntro: `
-Group Policy is configured on the DC (or any host with GPMC / the GroupPolicy module) and takes effect on members:
-- **GPOs**: the settings.
-- **Links** (domain, OU), their order, Enforced, and Block Inheritance on OUs: the scope.
-- **Permissions**: security filtering.
-- **Object placement** (OUs): which computers are in scope.
+You configure Group Policy on the DC (or on any host with GPMC / the GroupPolicy module), and it takes effect on the members. There are four things you can set:
+- **GPOs**: the settings themselves.
+- **Links** (domain, OU), their order, Enforced, and Block Inheritance on OUs: together these are the scope.
+- **Permissions**: this is security filtering.
+- **Object placement** (OUs): this decides which computers are in scope.
 `,
 
   configFiles: [
@@ -276,32 +278,32 @@ Group Policy is configured on the DC (or any host with GPMC / the GroupPolicy mo
 
   operateIntro: `
 ### Before you change Group Policy
-- Know the scope: \`Get-GPInheritance\` on the OUs involved, and which computers are in them.
-- Test on one computer (\`gpupdate /force\`, \`gpresult /r\`) before linking to a wide OU.
-- Group membership changes for computers need a restart; plan it.
+- Know the scope first: run \`Get-GPInheritance\` on the OUs involved, and find out which computers are in them.
+- Test on one computer (\`gpupdate /force\`, \`gpresult /r\`) before you link to a wide OU.
+- Group membership changes for computers need a restart before they count, so plan it.
 
 :::practice
-Q: You plan to link a new GPO to OU=Workstations with 600 PCs. What do you do first?
-A: Check the **scope** (Get-GPInheritance, which computers are in the OU) and **test on one computer** (\`gpupdate /force\`, \`gpresult /r\`) before linking it widely.
+Q: You plan to link a new GPO to OU=Workstations, which has 600 PCs. What do you do first?
+A: Check the **scope** (Get-GPInheritance, which computers are in the OU) and **test on one computer** (\`gpupdate /force\`, \`gpresult /r\`) before you link it widely.
 Q: A filtering group was changed for 30 servers. Why do you need to plan restarts?
-A: Computers take their group memberships from the Kerberos ticket obtained at **startup**; the change applies only after a restart (or a ticket purge).
+A: Computers take their group memberships from the Kerberos ticket they obtain at **startup**, so the change applies only after a restart (or a ticket purge).
 :::
 
 `,
   troubleshootingIntro: `
 ### Processing, scope, filtering, setting
-A setting from a GPO reaches a computer only after four things succeed, in this order. Find the first one that fails.
+A setting from a GPO reaches a computer only after four things succeed, in this order. Your job is to find the first one that fails, because everything after it depends on it.
 
-1. **Processing: can the computer fetch policy at all?** Run \`gpupdate /force\` and read the System log. Event 1058 means it could not read SYSVOL (SMB to the DC); 1129 means it found no DC; 1055 means it got no Kerberos ticket; 1006 means its LDAP bind to the DC failed.
-2. **Scope: is the GPO linked where this computer is?** \`gpresult /r\` shows the computer's place in the directory (its DN). \`Get-GPInheritance\` on its OU shows which GPOs are linked there, whether the OU blocks inheritance from above, and which links are enforced.
-3. **Filtering: is the computer allowed to apply it?** \`gpresult /r\` lists "The following GPOs were not applied because they were filtered out", with the reason. \`Get-GPPermission -All\` shows who may apply the GPO. The computer's groups are the ones it had at its last restart.
-4. **Setting: did the setting actually land?** \`Get-NetFirewallRule -PolicyStore RSOP\` shows firewall rules delivered by policy; the HKLM\\SOFTWARE\\Policies registry values show registry settings. If several GPOs set the same thing, precedence decides which one wins.
+1. **Processing: can the computer fetch policy at all?** Run \`gpupdate /force\` and read the System log. Event 1058 means it couldn't read SYSVOL (SMB to the DC); 1129 means it found no DC; 1055 means it got no Kerberos ticket; 1006 means its LDAP bind to the DC failed.
+2. **Scope: is the GPO linked where this computer is?** \`gpresult /r\` shows you the computer's place in the directory (its DN). \`Get-GPInheritance\` on its OU shows which GPOs are linked there, whether the OU blocks inheritance from above, and which links are enforced.
+3. **Filtering: is the computer allowed to apply it?** \`gpresult /r\` lists "The following GPOs were not applied because they were filtered out", with the reason for each. \`Get-GPPermission -All\` shows who may apply the GPO. Remember that the computer's groups are the ones it had at its last restart.
+4. **Setting: did the setting actually land?** \`Get-NetFirewallRule -PolicyStore RSOP\` shows the firewall rules delivered by policy, and the HKLM\\SOFTWARE\\Policies registry values show the registry settings. If several GPOs set the same thing, precedence decides which one wins.
 
 :::practice
 Q: \`gpupdate /force\` logs event 1129. Which of the four steps failed, and what do you check?
-A: Step 1, **processing**: the computer found **no DC**. Check its DNS servers and the SRV records, and network access to the DC.
-Q: \`gpresult /r\` lists the GPO under "filtered out" with "Inaccessible". Which step, and what is the fix?
-A: Step 3, **filtering**: the computer cannot even **read** the GPO. Give Authenticated Users (or Domain Computers) at least GpoRead.
+A: Step 1, **processing**: the computer found **no DC**. Check its DNS servers and the SRV records, and its network access to the DC.
+Q: \`gpresult /r\` lists the GPO under "filtered out" with "Inaccessible". Which step is that, and what's the fix?
+A: Step 3, **filtering**: the computer can't even **read** the GPO. Give Authenticated Users (or Domain Computers) at least GpoRead.
 :::
 
 `,
@@ -331,54 +333,54 @@ A: Step 3, **filtering**: the computer cannot even **read** the GPO. Give Authen
 // --- Primer -------------------------------------------------------------------------
 
 export const GPO_PRIMER: Primer = {
-  oneLiner: 'A **GPO** is a named set of settings; **linking** it to the domain or an **OU** makes every computer in that container apply it at startup and every 90 minutes. **gpresult** shows what applied and why something did not.',
+  oneLiner: `A **GPO** is a named set of settings. It takes effect through **linking**: when you link it to the domain or to an **OU**, every computer in that container applies it at startup and every 90 minutes. **gpresult** then shows you what applied and why something did not.`,
   analogy: `
-A company handbook with chapters. Head office (the domain) issues general rules; each department (an OU) adds its own chapter, and the department's chapter wins where they disagree. A chapter can be addressed "for the network team only" (security filtering), a department can refuse head office's chapters (Block Inheritance), except the ones marked mandatory (Enforced).
+Think of a company handbook with chapters. Head office (the domain) issues the general rules. Each department (an OU) adds its own chapter, and the department's chapter wins where the two disagree. A chapter can be addressed "for the network team only" (that's security filtering). A department can refuse head office's chapters (Block Inheritance), except the ones marked mandatory (Enforced).
 
-Staff only read the handbook of the department they sit in: someone still sitting in reception (CN=Computers) never gets the department's chapter, however many times they re-read it. And their badge, which lists their teams, is only reprinted when they come in in the morning (the computer's ticket at startup).`,
+Staff only read the handbook of the department they sit in. Someone still sitting in reception (CN=Computers) never gets the department's chapter, however many times they re-read it. And their badge, which lists their teams, is only reprinted when they come in in the morning (that's the computer's ticket at startup).`,
   ideas: [
     {
-      title: 'Settings live in GPOs; links decide who gets them',
-      explain: 'A GPO does nothing until it is linked to the domain or an OU. Computers get the GPOs linked above them.',
-      example: '"Server Baseline" linked to OU=Servers reaches CN=WIN01,OU=Servers,... but not CN=WIN01,CN=Computers,....',
+      title: 'Settings live in GPOs, and links decide who gets them',
+      explain: `A GPO does nothing until you link it to the domain or to an OU. A computer then gets the GPOs that are linked above it.`,
+      example: `"Server Baseline" linked to OU=Servers reaches CN=WIN01,OU=Servers,... but it does not reach CN=WIN01,CN=Computers,....`,
     },
     {
       title: 'Domain first, OU last; Block Inheritance and Enforced',
-      explain: 'Policy is applied domain, then OUs top-down, so the closest OU wins. Block Inheritance drops what comes from above, except Enforced links.',
-      example: 'OU=Servers blocks Workstation Lockdown from the domain root; the domain\'s Corp Security Baseline must then be Enforced to still reach the servers.',
+      explain: `Policy is applied to the domain first, then to the OUs from the top down, so the closest OU wins. Block Inheritance drops what comes from above, except for Enforced links.`,
+      example: `Say OU=Servers blocks Workstation Lockdown from the domain root. The domain's Corp Security Baseline must then be Enforced if it is still to reach the servers.`,
     },
     {
-      title: 'Security filtering uses the computer\'s groups from its last startup',
-      explain: 'A GPO applies to a computer that can Read and Apply it. Group changes for computers count after a restart.',
-      example: 'WIN01$ added to Baseline Servers: gpresult says "Denied (Security)" until win01 restarts.',
+      title: `Security filtering uses the computer's groups from its last startup`,
+      explain: `A GPO applies to a computer that can Read and Apply it. If you change a computer's groups, the change only counts after a restart.`,
+      example: `WIN01$ is added to Baseline Servers, yet gpresult keeps saying "Denied (Security)" until win01 restarts.`,
     },
     {
       title: 'Settings come from SYSVOL over SMB',
-      explain: 'Members download each GPO\'s files from \\\\domain\\SYSVOL on a DC (TCP 445).',
-      example: 'With SMB-In blocked on dc01, gpupdate fails with "attempted to read the file ... gpt.ini" (event 1058).',
+      explain: `Members download each GPO's files from \\\\domain\\SYSVOL on a DC, and that download uses SMB (TCP 445).`,
+      example: `With SMB-In blocked on dc01, gpupdate fails with "attempted to read the file ... gpt.ini" (event 1058).`,
     },
   ],
   walkthrough: {
-    title: 'win01 gets the monitoring rule',
+    title: 'How win01 gets the monitoring rule',
     steps: [
-      { label: 'Link', detail: 'On dc01: New-GPO "Server Baseline", a firewall rule in it, New-GPLink to OU=Servers.' },
-      { label: 'Scope', detail: 'Move-ADObject WIN01 from CN=Computers into OU=Servers.' },
-      { label: 'Process', detail: 'gpupdate /force on win01: DC found, links read, Server Baseline allowed (Authenticated Users: Apply), files read from SYSVOL.' },
-      { label: 'Apply', detail: 'The rule is added to win01\'s firewall (PolicyStoreSource ad.corp.lab\\Server Baseline).' },
-      { label: 'Check', detail: 'gpresult /r lists Server Baseline; ws01 can ping win01.' },
+      { label: 'Link', detail: `On dc01 we start with New-GPO "Server Baseline", put a firewall rule in it, and use New-GPLink to link it to OU=Servers.` },
+      { label: 'Scope', detail: `Next, Move-ADObject takes WIN01 out of CN=Computers and into OU=Servers, so the link can reach it.` },
+      { label: 'Process', detail: `Run gpupdate /force on win01. The DC is found, the links are read, Server Baseline is allowed (Authenticated Users: Apply), and its files are read from SYSVOL.` },
+      { label: 'Apply', detail: `The rule is added to win01's firewall. Its source shows where it came from (PolicyStoreSource ad.corp.lab\\Server Baseline).` },
+      { label: 'Check', detail: `gpresult /r now lists Server Baseline, and ws01 can ping win01.` },
     ],
   },
   misconceptions: [
-    { myth: 'A GPO applies to computers in CN=Computers if it is linked to a server OU.', truth: 'Only to objects in (or below) the linked OU; CN=Computers is not an OU.' },
-    { myth: 'gpupdate /force refreshes everything, including group memberships.', truth: 'The computer\'s groups come from its startup ticket: restart after group changes.' },
-    { myth: 'To target a group, remove Authenticated Users from the GPO.', truth: 'Lower it to Read; without Read the GPO becomes inaccessible to computers.' },
-    { myth: 'If logons work, Group Policy works.', truth: 'Policy also needs SYSVOL over SMB (445).' },
+    { myth: `A GPO applies to the computers in CN=Computers if it is linked to a server OU.`, truth: `It applies only to objects in (or below) the linked OU, and CN=Computers is not an OU.` },
+    { myth: `gpupdate /force refreshes everything, including group memberships.`, truth: `The computer's groups come from the ticket it got at startup, so restart it after group changes.` },
+    { myth: `To target a group, you remove Authenticated Users from the GPO.`, truth: `Lower it to Read instead. Without Read, the GPO becomes inaccessible to computers.` },
+    { myth: `If logons work, then Group Policy works.`, truth: `Policy needs more than a logon does: it also needs SYSVOL over SMB (445).` },
   ],
   checks: [
-    { q: 'In which order are GPOs applied, and which wins?', a: 'Local, site, domain, OUs top-down (LSDOU); the last applied (closest OU) wins, except Enforced links.' },
-    { q: 'A computer was added to the filter group but gpresult says Denied (Security). Why?', a: 'Its token still has the old groups: restart it.' },
-    { q: 'Which port must members reach on the DC to download GPO settings?', a: 'TCP 445 (SMB, SYSVOL).' },
-    { q: 'What does Block Inheritance not block?', a: 'Enforced links.' },
+    { q: `In which order are GPOs applied, and which one wins?`, a: `Local, site, domain, then OUs from the top down (LSDOU). The last one applied (the closest OU) wins, except for Enforced links.` },
+    { q: `A computer was added to the filter group, but gpresult says Denied (Security). Why?`, a: `Its token still has the old groups, so restart it.` },
+    { q: `Which port must members reach on the DC to download GPO settings?`, a: `TCP 445 (SMB, which is how SYSVOL is read).` },
+    { q: `What does Block Inheritance not block?`, a: `Enforced links. They pass through it.` },
   ],
 };
 

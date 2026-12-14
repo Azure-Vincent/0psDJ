@@ -125,25 +125,27 @@ export const WINDOWS_FIREWALL_LESSON: Lesson = {
   moduleId: 'D',
   title: 'Windows Defender Firewall',
   level: 'intermediate',
-  summary: 'How the Windows host firewall decides: network profiles, rule conditions (ports, addresses, program), Block over Allow, the default actions in both directions, the firewall log, and rules and settings from Group Policy; diagnosed and fixed on win01 from its PowerShell console.',
+  summary: 'How the Windows host firewall makes its decision: network profiles, rule conditions (ports, addresses, program), Block over Allow, the default actions in both directions, the firewall log, and rules and settings that come from Group Policy. You diagnose and fix all of it on win01, from its PowerShell console.',
   concepts: ['win.firewall', 'fw.stateful', 'ad.gpo'],
 
   what: `
-**Windows Defender Firewall** is the host firewall on every Windows machine, servers included. Like [nftables](#/lesson/nftables/what) on Linux, it protects one machine, not a whole network (the job of a perimeter firewall such as [pfSense](#/lesson/pfsense/what)).
+**Windows Defender Firewall** is the host firewall on every Windows machine, servers included. A host firewall protects one machine, the way [nftables](#/lesson/nftables/what) does on Linux. It doesn't protect a whole network: that's the job of a perimeter firewall such as [pfSense](#/lesson/pfsense/what).
 
-Installing a role (IIS, File Server, Remote Desktop) adds and enables the rules it needs. Most firewall tickets are about one such rule: off, matching less than it seems to, beaten by another rule, or not counting at all.
+You rarely start from an empty rule list. When you install a role (IIS, File Server, Remote Desktop), the installation adds and enables the rules that role needs. So most firewall tickets come down to one such rule: it's off, it matches less than it seems to, it's beaten by another rule, or it doesn't count at all.
 
 ### Problems it solves
-- **Exposure**: of a server's many services (RPC, SMB, WinRM, management agents), the network reaches only those its role needs, from the clients that need them.
-- **Untrusted networks**: on an unknown network (the Public profile) almost everything closes automatically.
+- **Exposure**: a server runs many services (RPC, SMB, WinRM, management agents). The firewall makes sure the network reaches only the ones its role needs, and only from the clients that need them.
+- **Untrusted networks**: on an unknown network (the Public profile), almost everything closes automatically.
 - **Containment**: outbound filtering limits what a compromised server can connect to.
 
 ### The pieces
-- **Profiles**: Domain, Private and Public. Each network adapter is in one, chosen by the network it is connected to. Each profile has its own on/off switch, default actions and logging.
+There are five parts to know, and the rest of the lesson takes them one at a time:
+
+- **Profiles**: Domain, Private and Public. Each network adapter is in one of them, chosen by the network it's connected to. Each profile has its own on/off switch, default actions and logging.
 - **Rules**: inbound or outbound, Allow or Block, with **conditions** (protocol, local port, remote address, program, profile).
-- **Default actions** when no rule matches: Block inbound, Allow outbound.
-- **The log** (pfirewall.log): dropped packets (and, if you ask, allowed connections). Off by default.
-- **Group Policy**: in a domain, rules and settings can come from GPOs, which can switch local rules off altogether.
+- **Default actions**: what happens when no rule matches. Block inbound, Allow outbound.
+- **The log** (pfirewall.log): it records dropped packets (and, if you ask, allowed connections). It's off by default.
+- **Group Policy**: in a domain, rules and settings can come from GPOs, and a GPO can switch local rules off altogether.
 
 :::practice
 Q: A new Windows Server has IIS installed and nothing else changed. A client connects to port 80 and to port 8080 (where a test application listens). What happens to each, and why?
@@ -153,35 +155,37 @@ A: The **default action** of the active profile: Block for inbound, Allow for ou
 :::
 
 ### In the lab
-- **win01** (10.0.20.30): Windows Server 2022 in the server VLAN with IIS, Remote Desktop, SMB and WinRM, in a workgroup; adapter Ethernet0 is in the **Private** profile.
-- **ws01** (10.0.10.25): admin workstation and monitoring host.
-- The tickets run on win01's PowerShell console; one uses **dc01** (10.0.20.5) and Group Policy.
+- **win01** (10.0.20.30): Windows Server 2022 in the server VLAN with IIS, Remote Desktop, SMB and WinRM. It's in a workgroup, and its adapter Ethernet0 is in the **Private** profile.
+- **ws01** (10.0.10.25): the admin workstation and monitoring host.
+- The tickets run on win01's PowerShell console. One of them uses **dc01** (10.0.20.5) and Group Policy.
 
 > Simulated: profiles and network categories; rules with protocol, local and remote ports, addresses (IPv4 addresses, prefixes, ranges, LocalSubnet), ICMP types and program for inbound rules (owner of the listening socket); Block over Allow; default actions; pfirewall.log (LogBlocked, LogAllowed); the Firewall event log; -PolicyStore (PersistentStore, ActiveStore, RSOP, a GPO); AllowLocalFirewallRules from Group Policy; netsh advfirewall. Not simulated: program conditions on outbound rules (such a rule matches nothing here), other address keywords, IPv6 addresses in rules, IPsec and connection security rules, edge traversal, service-name and interface-type conditions, wf.msc.
 `,
 
   internals: `
 ### 1. Profiles: which rules count on this network
-Windows gives every network adapter a **network category**, and the category selects the firewall **profile**:
+Windows gives every network adapter a **network category**. The category then selects the firewall **profile**:
 | Category | Profile | When |
 |---|---|---|
 | DomainAuthenticated | **Domain** | The machine is joined to a domain and can reach one of its domain controllers on this adapter |
 | Private | **Private** | An administrator (or the user, on a client) marked the network as trusted |
 | Public | **Public** | Every other network: the default for a network Windows has not seen before |
 
-Each profile has its own switch (Enabled), default inbound and outbound actions, and logging. Each rule lists the profiles it applies to (or Any). A rule that is enabled only for Domain and Private **does nothing** while the adapter is in Public.
+Each profile has its own switch (Enabled), its own default inbound and outbound actions, and its own logging. Each rule lists the profiles it applies to (or Any). Here's the consequence to remember: a rule that is enabled only for Domain and Private **does nothing** while the adapter is in Public.
 
-Network Location Awareness re-evaluates the category when the network changes: a new switch port, a new VLAN or a DC that cannot be reached at boot can move a server into a different profile. \`Get-NetConnectionProfile\` shows the category; \`Set-NetConnectionProfile -NetworkCategory Private\` changes it (Domain cannot be set by hand: it is earned by reaching a DC).
+Can the profile change without anyone touching the firewall? Yes. A Windows component called Network Location Awareness re-evaluates the category when the network changes. A new switch port, a new VLAN or a DC that can't be reached at boot can move a server into a different profile.
+
+\`Get-NetConnectionProfile\` shows you the category, and \`Set-NetConnectionProfile -NetworkCategory Private\` changes it. (Domain can't be set by hand: the machine earns it by reaching a DC.)
 
 :::practice
 Q: win01 is in a workgroup and its adapter shows NetworkCategory Private. A rule is enabled with Profile Domain. Does it apply?
-A: **No.** The active profile is Private; a rule applies only in the profiles it lists. A workgroup machine never has the Domain profile.
+A: **No.** The active profile is Private, and a rule applies only in the profiles it lists. A workgroup machine never has the Domain profile.
 Q: A domain member boots while its DC is down. Its adapter was Domain yesterday. Which profile does it get, and what changes for rules scoped to Domain?
-A: It cannot authenticate to a DC, so it gets **Private or Public** (the category of that network). Rules scoped to Domain only stop applying until the DC is reachable again.
+A: It can't authenticate to a DC, so it gets **Private or Public** (the category of that network). Rules scoped to Domain only stop applying until the DC is reachable again.
 :::
 
 ### 2. A rule matches only when every condition matches
-A rule has a direction and an action, and up to these conditions:
+A rule has a direction and an action. Beyond those, it can have up to these conditions:
 | Condition | Matches | Typical values |
 |---|---|---|
 | Profile | the active profile | Any, Domain, Private, Public |
@@ -193,11 +197,11 @@ A rule has a direction and an action, and up to these conditions:
 | Program | the process that owns the socket | %SystemRoot%\\system32\\svchost.exe, System |
 | IcmpType | ICMP type (and code) | 8 (echo request), 3:4 (fragmentation needed) |
 
-The conditions are combined with AND: **one** condition that does not match the real packet and the rule is skipped, however right the others are. Disabled rules (Enabled False) are skipped entirely.
+The conditions are combined with AND. That means **one** condition that doesn't match the real packet is enough for the rule to be skipped, however right the others are. Disabled rules (Enabled False) are skipped entirely.
 
-\`Get-NetFirewallRule\` shows name, direction, action, enabled and profile. The other conditions live in separate **filter** objects: pipe the rule into \`Get-NetFirewallPortFilter\` (protocol, ports, ICMP type), \`Get-NetFirewallAddressFilter\` (addresses) and \`Get-NetFirewallApplicationFilter\` (program).
+Where do you see the conditions? \`Get-NetFirewallRule\` shows only the name, direction, action, enabled and profile. The other conditions live in separate **filter** objects. To read them, pipe the rule into \`Get-NetFirewallPortFilter\` (protocol, ports, ICMP type), \`Get-NetFirewallAddressFilter\` (addresses) and \`Get-NetFirewallApplicationFilter\` (program).
 
-**LocalSubnet** means "the networks of this machine's own adapters". On win01 that is 10.0.20.0/24, so a rule scoped to LocalSubnet does **not** match ws01 (10.0.10.25): ws01 is on another subnet behind a router.
+One address value needs a closer look. **LocalSubnet** means "the networks of this machine's own adapters". On win01 that is 10.0.20.0/24. So a rule scoped to LocalSubnet does **not** match ws01 (10.0.10.25): ws01 is on another subnet, behind a router.
 
 :::practice
 Q: A rule allows TCP LocalPort 5985 with RemoteAddress LocalSubnet. win01 is 10.0.20.30/24. Which of these clients can connect: 10.0.20.10, 10.0.10.25, 10.0.20.200?
@@ -209,12 +213,12 @@ A: **Get-NetFirewallAddressFilter** (is the client's address in RemoteAddress? i
 ### 3. The program condition is the owner of the socket
 For a new connection, the firewall knows which process owns the socket the packet is going to (inbound) or coming from (outbound). A rule with a **Program** matches only that process's sockets. This is how a rule can say "allow port 8080, but only for this application".
 
-The process that owns a listening socket is not always the one you think:
-- **http.sys**, the kernel HTTP listener used by IIS and WinRM, owns ports 80/443 and 5985/5986. Windows shows it as the process **System** (PID 4). The IIS worker process **w3wp.exe** never owns the socket: http.sys passes it the requests.
-- **SMB** (port 445) is also in the kernel: System.
-- Services hosted in **svchost.exe** (Remote Desktop, for example) have svchost.exe as their program; real Windows rules add a **Service** condition to tell them apart.
+Here's the catch: the process that owns a listening socket isn't always the one you'd expect.
+- **http.sys**, the kernel HTTP listener used by IIS and WinRM, owns ports 80/443 and 5985/5986. Windows shows it as the process **System** (PID 4). The IIS worker process **w3wp.exe** never owns the socket: http.sys passes the requests to it.
+- **SMB** (port 445) is also in the kernel, so its owner is System too.
+- Services hosted in **svchost.exe** (Remote Desktop, for example) have svchost.exe as their program. Real Windows rules add a **Service** condition to tell them apart.
 
-Find the owner with \`Get-NetTCPConnection -LocalPort 80 -State Listen\` (OwningProcess) or \`netstat -ano\`, then compare with the rule's program.
+So don't guess. Find the owner with \`Get-NetTCPConnection -LocalPort 80 -State Listen\` (OwningProcess) or \`netstat -ano\`, then compare it with the rule's program.
 
 :::practice
 Q: Get-NetTCPConnection -LocalPort 5985 -State Listen shows OwningProcess 4. A rule allows TCP 5985 for Program C:\\Windows\\System32\\svchost.exe. Does WinRM get through?
@@ -224,13 +228,15 @@ A: A port-only rule lets **any** process that listens on that port receive traff
 :::
 
 ### 4. Block beats Allow; there is no rule order
-Unlike a router ACL, a pfSense rule list or an nftables chain, Windows Defender Firewall has **no rule order**. For each packet it collects all matching rules and decides by **action**:
+If you've worked with a router ACL, a pfSense rule list or an nftables chain, you're used to rules being read from the top down. Windows Defender Firewall is different: it has **no rule order**. For each packet it collects all the matching rules and decides by **action**:
 1. Allow rules marked "override block rules" (authenticated bypass, IPsec only: rare).
 2. **Block** rules: if any matches, the packet is dropped.
 3. **Allow** rules: if any matches, the packet passes.
 4. Otherwise the profile's **default action**.
 
-So "allow the internal networks first, then block everyone" does not work on Windows: the Block rule matches the internal networks too, and wins. The Windows way is an **allow list**: default inbound Block, Allow rules scoped by RemoteAddress, and Block rules only for a narrow exception (for example one known-bad address inside an allowed range).
+So "allow the internal networks first, then block everyone" doesn't work on Windows. The Block rule matches the internal networks too, and it wins.
+
+What do you do instead? The Windows way is an **allow list**: default inbound Block, Allow rules scoped by RemoteAddress, and Block rules only for a narrow exception (for example one known-bad address inside an allowed range).
 
 :::practice
 Q: Two enabled rules: Allow TCP 445 from 10.0.0.0/8, and Block TCP 445 from 10.0.99.0/24. Client 10.0.99.5 connects to port 445. What happens? And client 10.0.10.25?
@@ -240,30 +246,34 @@ A: **One Allow rule** for TCP 3389 with RemoteAddress 10.0.0.0/16. No Block rule
 :::
 
 ### 5. Default actions, state, and outbound filtering
-When no rule matches, the profile's **default action** applies: \`DefaultInboundAction\` (Block) and \`DefaultOutboundAction\` (Allow). The firewall is **stateful**: once a connection is allowed in one direction, its replies pass in the other without a rule. With outbound Block, a server still answers the connections clients make to it; what stops working is every connection the **server itself** starts (to DNS, a file share, an update server, a DC) unless an outbound rule allows it.
+When no rule matches, the profile's **default action** applies: \`DefaultInboundAction\` (Block) and \`DefaultOutboundAction\` (Allow).
 
-Outbound filtering is an **allow list for the server's own connections**: inventory them first (\`LogAllowed\` for a few days helps), then add one outbound rule per destination, usually scoped with RemotePort and RemoteAddress. Real Windows ships Core Networking outbound rules (DNS, DHCP, ...) that the lab does not model.
+The firewall is also **stateful**. Once a connection is allowed in one direction, its replies pass in the other direction without a rule. Think about what that means with outbound Block. A server still answers the connections clients make to it. What stops working is every connection the **server itself** starts (to DNS, a file share, an update server, a DC), unless an outbound rule allows it.
 
-Loopback traffic (the machine talking to itself) is not filtered: a site that loads on the server itself proves nothing about the firewall.
+That makes outbound filtering an **allow list for the server's own connections**. Inventory them first (turning on \`LogAllowed\` for a few days helps), then add one outbound rule per destination, usually scoped with RemotePort and RemoteAddress. Real Windows ships Core Networking outbound rules (DNS, DHCP, ...) that the lab doesn't model.
+
+One more point: loopback traffic (the machine talking to itself) isn't filtered. So a site that loads on the server itself proves nothing about the firewall.
 
 :::practice
 Q: DefaultOutboundAction is Block and there is no outbound rule for port 80. Clients browse to IIS on this server. Does the HTTP response reach them?
-A: **Yes.** The response is a reply on a connection the inbound rule allowed; the firewall is stateful. Only connections the server starts are blocked.
+A: **Yes.** The response is a reply on a connection the inbound rule allowed, and the firewall is stateful. Only connections the server starts are blocked.
 Q: With DefaultOutboundAction Block, which outbound rule lets win01 map a share on fs01 (10.0.20.60), and why scope it?
 A: Outbound, TCP, **RemotePort 445**, **RemoteAddress 10.0.20.60**, Allow. Scoped to the file server so the exception does not open SMB to every address (a classic path for data theft and worms).
 :::
 
 ### 6. The firewall log: pfirewall.log
-With \`LogBlocked True\` on a profile, every packet that profile drops is written to \`C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log\`; with \`LogAllowed True\`, every allowed new connection too. Logging is **per profile** and **off by default**. The file starts with a header naming the fields:
+With \`LogBlocked True\` on a profile, every packet that profile drops is written to \`C:\\Windows\\System32\\LogFiles\\Firewall\\pfirewall.log\`. With \`LogAllowed True\`, every allowed new connection is written too. Logging is **per profile** and **off by default**. The file starts with a header that names the fields. Here's a sample:
 \`\`\`
 #Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path
 2026-10-21 09:31:07 DROP TCP 10.0.10.25 10.0.20.30 51544 80 52 S 1874625310 0 64240 - - - RECEIVE
 2026-10-21 09:31:20 DROP ICMP 10.0.10.25 10.0.20.30 - - 84 - - - - 8 0 - RECEIVE
 2026-10-21 09:32:02 DROP TCP 10.0.20.30 10.0.20.60 50113 445 52 S 2208815544 0 64240 - - - SEND
 \`\`\`
-Read a line from left to right: **when**, **what** (DROP or ALLOW), **protocol**, **from where to where** (source then destination address, then ports), and **path**: RECEIVE is a packet arriving at this machine (inbound), SEND a packet this machine was sending (outbound). Line 1: ws01 tried to open port 80 (flags S = SYN, a new connection) and was dropped on arrival. Line 2: an echo request (ICMP type 8) from ws01, dropped. Line 3: win01 itself tried to reach SMB on fs01 and its own outbound filter dropped it.
+You read a line from left to right: **when**, **what** (DROP or ALLOW), **protocol**, **from where to where** (source then destination address, then ports), and **path**. For the path, RECEIVE is a packet arriving at this machine (inbound) and SEND is a packet this machine was sending (outbound).
 
-The log is the evidence that settles "the rule is right": it shows the **real** source address and port of the packet that was dropped. The Firewall event log, by contrast, records **changes** to rules and settings (who changed what, when), not packets.
+Let's read the three lines. Line 1: ws01 tried to open port 80 (flags S = SYN, a new connection) and was dropped on arrival. Line 2: an echo request (ICMP type 8) from ws01, dropped. Line 3: win01 itself tried to reach SMB on fs01, and its own outbound filter dropped it.
+
+Why does the log matter so much? It's the evidence that settles an argument about whether "the rule is right", because it shows the **real** source address and port of the packet that was dropped. Don't confuse it with the Firewall event log. That one records **changes** to rules and settings (who changed what, when), not packets.
 
 :::practice
 Q: Read this line: \`DROP UDP 10.0.10.25 10.0.20.30 41000 161 78 - - - - - - - RECEIVE\`. What was dropped, and where do you look next?
@@ -273,7 +283,7 @@ A: Logging is off for the **active profile** (it is per profile), or the packets
 :::
 
 ### 7. Where rules come from: local stores and Group Policy
-Rules and profile settings live in **stores**; \`-PolicyStore\` picks one:
+Rules and profile settings live in **stores**, and the \`-PolicyStore\` parameter picks which one you're looking at:
 | Store | Contains |
 |---|---|
 | **PersistentStore** | The local rules and settings (what New-NetFirewallRule writes by default) |
@@ -281,9 +291,11 @@ Rules and profile settings live in **stores**; \`-PolicyStore\` picks one:
 | **ActiveStore** | What is **in force**: the local store merged with policy |
 | "ad.corp.lab\\GPO name" | The rules and settings inside one GPO (edited on a DC or management host) |
 
-When policy and the local store set the same profile setting, **policy wins**. A GPO can also set **AllowLocalFirewallRules False** (in the GPO editor: "Apply local firewall rules: No"): then **only** rules from Group Policy are enforced, and every local rule, however correct and enabled, is ignored. The local store does not show that switch (\`Get-NetFirewallProfile\` without a store says NotConfigured); \`-PolicyStore ActiveStore\` does.
+When policy and the local store set the same profile setting, **policy wins**.
 
-Rules from a GPO arrive at the member's next policy processing (startup, every ~90 minutes, \`gpupdate /force\`) and disappear when the GPO stops applying. See the [Group Policy lesson](#/lesson/gpo/internals) for scope and filtering.
+A GPO can also set **AllowLocalFirewallRules False** (in the GPO editor it's called "Apply local firewall rules: No"). Then **only** rules from Group Policy are enforced, and every local rule is ignored, however correct and enabled it is. This one is easy to miss, because the local store doesn't show that switch (\`Get-NetFirewallProfile\` without a store says NotConfigured). \`-PolicyStore ActiveStore\` does show it.
+
+Rules from a GPO arrive at the member's next policy processing (startup, every ~90 minutes, \`gpupdate /force\`), and they disappear when the GPO stops applying. See the [Group Policy lesson](#/lesson/gpo/internals) for scope and filtering.
 
 :::practice
 Q: On a domain member, Get-NetFirewallRule shows a local Allow rule for TCP 8080, enabled, profile Any. Clients time out on 8080, and the same rule works on a workgroup server. Which command shows whether local rules count here?
@@ -291,7 +303,6 @@ A: \`Get-NetFirewallProfile -PolicyStore ActiveStore\`: look for **AllowLocalFir
 Q: A GPO sets DefaultInboundAction Block for the Domain profile; an admin sets Allow locally. Which value is in force?
 A: **Block.** When policy configures a setting, it overrides the local value.
 :::
-
 `,
 
   deployment: [
@@ -330,20 +341,22 @@ A: **Block.** When policy configures a setting, it overrides the local value.
   ],
 
   configIntro: `
-Windows Defender Firewall is configured per machine (local store) or centrally (Group Policy). What you configure:
+You configure Windows Defender Firewall either per machine (the local store) or centrally (Group Policy). Either way, these are the things you configure:
 - **Profiles**: on/off, default inbound and outbound actions, logging (LogBlocked, LogAllowed, file size) per profile.
 - **Rules**: direction, action, profile, protocol, ports, addresses, program; enabled or not.
 - **The network category** of each adapter (Get-/Set-NetConnectionProfile), which picks the profile.
 - **Group Policy**: rules and settings in a GPO, and whether local rules are merged.
 
 ### Writing a rule that matches what you mean
-Build each rule from the question "who needs to reach what?":
-1. **Direction**: Inbound for a service on this machine; Outbound for a connection this machine makes.
+Start every rule from one question: "who needs to reach what?" Then work through the conditions in this order:
+1. **Direction**: Inbound for a service on this machine. Outbound for a connection this machine makes.
 2. **Protocol and port**: the service's port as **LocalPort** (inbound) or the destination's port as **RemotePort** (outbound).
 3. **RemoteAddress**: the clients (inbound) or the destination (outbound), as narrow as practical. Never leave Any on management ports.
-4. **Program**: optional; if you set it, check the socket's owner first.
-5. **Profile**: where the rule should count; servers usually Domain (domain members) or Private (workgroup).
+4. **Program**: optional. If you set it, check the socket's owner first.
+5. **Profile**: where the rule should count. For servers that's usually Domain (domain members) or Private (workgroup).
 6. **Action**: Allow. Use Block only for a narrow exception inside a wider allow.
+
+Here's a rule built that way, with one parameter for each answer:
 
 \`\`\`
 New-NetFirewallRule -DisplayName "Intranet app (TCP-In)" -Direction Inbound -Protocol TCP -LocalPort 8080 -RemoteAddress 10.0.10.0/24 -Program "C:\\Apps\\Intranet\\intranet.exe" -Profile Private -Action Allow
@@ -352,10 +365,9 @@ New-NetFirewallRule -DisplayName "Intranet app (TCP-In)" -Direction Inbound -Pro
 :::practice
 Q: Write the rule that lets win01 send syslog to log01 (10.0.20.50, UDP 514) when DefaultOutboundAction is Block.
 A: \`New-NetFirewallRule -DisplayName "Syslog to log01 (UDP-Out)" -Direction Outbound -Protocol UDP -RemotePort 514 -RemoteAddress 10.0.20.50 -Action Allow\`. Outbound, so the server's destination port is the **RemotePort**.
-Q: A colleague writes \`New-NetFirewallRule -DisplayName "App" -Protocol TCP -RemotePort 8080 -Action Allow\` to let clients reach an app on port 8080 of this server. Why does it not work?
+Q: A colleague writes \`New-NetFirewallRule -DisplayName "App" -Protocol TCP -RemotePort 8080 -Action Allow\` to let clients reach an app on port 8080 of this server. Why doesn't it work?
 A: For an inbound connection, 8080 is **this machine's** port, so it must be **LocalPort 8080**. RemotePort is the client's (random) source port. (The direction defaults to Inbound, which is right.)
 :::
-
 `,
 
   configFiles: [
@@ -380,12 +392,14 @@ A: For an inbound connection, 8080 is **this machine's** port, so it must be **L
 
   operateIntro: `
 ### Changing a firewall safely
-- **Keep a second way in.** Changing the rule that carries your RDP or WinRM session can disconnect you. Work from the console (hypervisor) or keep a second session open, and test before you log off.
-- **Change one rule, test from a client.** Not from the server itself: loopback is never filtered.
-- **Log while you change.** \`LogBlocked True\` shows at once whether the new policy drops something it should not.
-- **Never "fix" by turning a profile off**, and never widen a rule to Any to make a ticket go away: find the condition that does not match.
-- **In a domain, change the GPO**, not the server: local changes are overwritten or ignored.
-- **Record the change.** The Firewall event log keeps who changed what; the ticket should say why.
+A firewall change can cut off the very connection you're using to make it. These habits keep you out of trouble:
+
+- **Keep a second way in.** If you change the rule that carries your RDP or WinRM session, you can disconnect yourself. Work from the console (hypervisor) or keep a second session open, and test before you log off.
+- **Change one rule, test from a client.** Don't test from the server itself: loopback is never filtered.
+- **Log while you change.** \`LogBlocked True\` shows you at once whether the new policy drops something it shouldn't.
+- **Never "fix" by turning a profile off**, and never widen a rule to Any to make a ticket go away. Find the condition that doesn't match.
+- **In a domain, change the GPO**, not the server. Local changes are overwritten or ignored.
+- **Record the change.** The Firewall event log keeps who changed what. The ticket should say why.
 
 :::practice
 Q: You are connected to win01 over RDP and need to narrow the Remote Desktop rules to 10.0.0.0/16. Your workstation is 10.0.10.25. What do you check before running Set-NetFirewallRule?
@@ -393,27 +407,25 @@ A: That **your own address is inside** the new scope (10.0.10.25 is in 10.0.0.0/
 Q: A ticket is solved by setting the web rule's RemoteAddress to Any. Why is that not an acceptable fix if the site worked before with 10.0.0.0/16?
 A: It widens the exposure to every network instead of finding **what changed**: the client's real address (from pfirewall.log) is outside the scope, or another condition does not match. Fix that one condition.
 :::
-
 `,
   troubleshootingIntro: `
 ### Timeout, then server side, then the rules, then the log
-A firewall drop shows up on the client as a **timeout**. Work from the outside in and stop at the first answer that does not fit:
+When a firewall drops a packet, the client sees a **timeout**. Start there and work from the outside in, and stop at the first answer that doesn't fit:
 
-1. **Timeout or refused?** From the client: \`nc -zv -w 3 win01 80\` or \`Test-NetConnection win01 -Port 80\`. Refused means the packet got through and nothing listens: a service problem. Timeout means dropped: continue.
-2. **Does it listen, and who owns the port?** \`Get-NetTCPConnection -LocalPort 80 -State Listen\` on the server: no listener means a service problem; note OwningProcess for program conditions.
-3. **Which profile, with which settings?** \`Get-NetConnectionProfile\` and \`Get-NetFirewallProfile -PolicyStore ActiveStore\`: the category, default actions, and AllowLocalFirewallRules.
-4. **Which rules should match, and does a Block rule match?** \`Get-NetFirewallRule -Enabled True -Direction Inbound\` (and \`-Action Block\`), then each candidate rule's port, address and application filters.
-5. **What does the log say?** Turn on \`LogBlocked\`, reproduce, read \`pfirewall.log\`: the real source address, the port, RECEIVE or SEND.
+1. **Timeout or refused?** From the client, run \`nc -zv -w 3 win01 80\` or \`Test-NetConnection win01 -Port 80\`. Refused means the packet got through and nothing listens, which is a service problem. Timeout means it was dropped, so continue.
+2. **Does it listen, and who owns the port?** Run \`Get-NetTCPConnection -LocalPort 80 -State Listen\` on the server. No listener means a service problem. If there is one, note OwningProcess, because you'll need it for program conditions.
+3. **Which profile, with which settings?** \`Get-NetConnectionProfile\` and \`Get-NetFirewallProfile -PolicyStore ActiveStore\` give you the category, the default actions, and AllowLocalFirewallRules.
+4. **Which rules should match, and does a Block rule match?** Run \`Get-NetFirewallRule -Enabled True -Direction Inbound\` (and \`-Action Block\`), then look at each candidate rule's port, address and application filters.
+5. **What does the log say?** Turn on \`LogBlocked\`, reproduce the problem, and read \`pfirewall.log\`: the real source address, the port, RECEIVE or SEND.
 
-For a connection the **server** makes (to a share, a DC, an update server), steps 1 and 2 happen on the server (\`Test-NetConnection fs01 -Port 445\`), step 3 looks at **DefaultOutboundAction**, step 4 at the **outbound** rules, and the log shows **SEND**.
+What about a connection the **server** makes (to a share, a DC, an update server)? The method is the same, turned around. Steps 1 and 2 happen on the server (\`Test-NetConnection fs01 -Port 445\`), step 3 looks at **DefaultOutboundAction**, step 4 looks at the **outbound** rules, and the log shows **SEND**.
 
 :::practice
 Q: From ws01, \`nc -zv -w 3 win01 8080\` prints "Connection refused". The web team asks you to open the firewall. What do you tell them?
 A: The firewall is **not** blocking it: the SYN reached win01, and TCP refused it because **nothing listens on 8080**. Check that their application is running and bound to that port.
-Q: The server cannot reach fs01 on 445; other machines can. pfirewall.log has DROP lines with dst-port 445. Which word at the end of the line tells you it is win01's outbound filter, and which setting do you check?
+Q: The server can't reach fs01 on 445; other machines can. pfirewall.log has DROP lines with dst-port 445. Which word at the end of the line tells you it's win01's outbound filter, and which setting do you check?
 A: **SEND**: a packet win01 was sending. Check \`DefaultOutboundAction\` (Get-NetFirewallProfile) and the **outbound** rules.
 :::
-
 `,
 
   errorMap: [
@@ -442,55 +454,58 @@ A: **SEND**: a packet win01 was sending. Check \`DefaultOutboundAction\` (Get-Ne
 // --- Primer -------------------------------------------------------------------------
 
 export const WINDOWS_FIREWALL_PRIMER: Primer = {
-  oneLiner: 'Windows Defender Firewall checks every packet a Windows machine receives or sends against **rules**. By default it **blocks** every incoming connection no rule allows and **allows** every outgoing one; a rule acts only when **all** its conditions match, and a **Block** rule always beats an **Allow** rule.',
+  oneLiner: 'Windows Defender Firewall checks every packet a Windows machine receives or sends against **rules**. By default it **blocks** every incoming connection that no rule allows, and it **allows** every outgoing one. Two things about rules are worth remembering from the start: a rule acts only when **all** its conditions match, and a **Block** rule always beats an **Allow** rule.',
   analogy: `
-A reception desk with a list of expected visitors. Visitors not on the list are turned away (default inbound Block); staff walking out are not stopped (default outbound Allow). A list entry is precise: "Mr Smith, from Acme, for the 3rd floor" lets in Mr Smith from Acme going to the 3rd floor, not Mr Smith from another company. And a "never let in" notice beats any invitation, whatever order they were pinned up in.
+Picture a reception desk with a list of expected visitors. Visitors who aren't on the list are turned away (that's the default inbound Block). Staff walking out aren't stopped (the default outbound Allow).
 
-The comparison stops at the log: a real receptionist remembers who was turned away; the firewall only writes it down if you switch logging on.`,
+A list entry is precise. "Mr Smith, from Acme, for the 3rd floor" lets in Mr Smith from Acme going to the 3rd floor. It doesn't let in a Mr Smith from another company. And a "never let in" notice beats any invitation, whatever order the two were pinned up in.
+
+The comparison stops at the log. A real receptionist remembers who was turned away. The firewall only writes it down if you switch logging on.
+`,
   ideas: [
     {
       title: 'Profiles: the network decides which rules count',
-      explain: 'Each adapter is in the Domain, Private or Public profile. A rule lists the profiles it applies to; in any other profile it does nothing.',
-      example: 'The RDP rules are limited to Domain and Private. When win01\'s network is classified as Public after a switch change, RDP times out although the rules are enabled.',
+      explain: `Each adapter is in one of three profiles: Domain, Private or Public. Every rule lists the profiles it applies to, and in any other profile it does nothing.`,
+      example: `Take the RDP rules, which are limited to Domain and Private. After a switch change, win01's network is classified as Public. RDP now times out, although the rules are still enabled.`,
     },
     {
-      title: 'Every condition must match',
-      explain: 'Port, remote address, program and profile are combined with AND. One wrong condition and the rule is skipped.',
-      example: 'The monitoring rule allows ping from 10.0.1.0/24; the monitoring host is now 10.0.10.25, so its pings are dropped.',
+      title: 'Every condition has to match',
+      explain: `A rule's port, remote address, program and profile are combined with AND. If one condition is wrong, the whole rule is skipped.`,
+      example: `The monitoring rule allows ping from 10.0.1.0/24. The monitoring host is now 10.0.10.25, which is outside that range, so its pings are dropped.`,
     },
     {
-      title: 'Block beats Allow; there is no order',
-      explain: 'If a Block rule and an Allow rule both match, the packet is dropped. Rule order does not matter.',
-      example: '"Allow RDP from 10.0.0.0/16" plus "Block RDP from Any" blocks RDP for everyone.',
+      title: 'Block beats Allow, and there is no order',
+      explain: `If a Block rule and an Allow rule both match a packet, the packet is dropped. The order of the rules doesn't matter.`,
+      example: `Put "Allow RDP from 10.0.0.0/16" together with "Block RDP from Any", and RDP is blocked for everyone.`,
     },
     {
       title: 'The log proves the drop',
-      explain: 'With LogBlocked on, pfirewall.log lists every dropped packet with its real source, port and direction.',
-      example: 'DROP TCP 10.0.10.25 10.0.20.30 51544 80 ... RECEIVE: ws01\'s connection to port 80 was dropped on arrival.',
+      explain: `With LogBlocked on, pfirewall.log lists every dropped packet, with its real source, its port and its direction.`,
+      example: `DROP TCP 10.0.10.25 10.0.20.30 51544 80 ... RECEIVE: that line tells you ws01's connection to port 80 was dropped on arrival.`,
     },
   ],
   walkthrough: {
-    title: 'ws01 cannot reach the intranet site on win01',
+    title: `ws01 can't reach the intranet site on win01`,
     steps: [
-      { label: 'Symptom', detail: 'curl from ws01 times out: dropped, not refused.' },
-      { label: 'Listener', detail: 'On win01, Get-NetTCPConnection -LocalPort 80 -State Listen: IIS (http.sys, process System) listens.' },
-      { label: 'Profile', detail: 'Get-NetFirewallProfile -PolicyStore ActiveStore: Private, on, inbound Block.' },
-      { label: 'Rule', detail: 'The web rule is enabled for TCP 80, but Get-NetFirewallApplicationFilter shows Program w3wp.exe, which does not own the socket.' },
-      { label: 'Log', detail: 'pfirewall.log: DROP TCP 10.0.10.25 10.0.20.30 ... 80 ... RECEIVE.' },
-      { label: 'Fix', detail: 'Set-NetFirewallRule -Program System; curl from ws01 returns 200.' },
+      { label: 'Symptom', detail: `We start on ws01. curl from ws01 times out, so the packet was dropped, not refused.` },
+      { label: 'Listener', detail: `Next, is anything listening? On win01, Get-NetTCPConnection -LocalPort 80 -State Listen shows that IIS (http.sys, process System) listens.` },
+      { label: 'Profile', detail: `Get-NetFirewallProfile -PolicyStore ActiveStore tells us the profile: Private, on, inbound Block.` },
+      { label: 'Rule', detail: `The web rule is enabled for TCP 80. But Get-NetFirewallApplicationFilter shows Program w3wp.exe, and that process doesn't own the socket.` },
+      { label: 'Log', detail: `The log confirms it. pfirewall.log: DROP TCP 10.0.10.25 10.0.20.30 ... 80 ... RECEIVE.` },
+      { label: 'Fix', detail: `Set-NetFirewallRule -Program System makes the rule match the real owner. curl from ws01 now returns 200.` },
     ],
   },
   misconceptions: [
-    { myth: 'The rule I added first takes precedence.', truth: 'There is no rule order: a matching Block rule always wins over a matching Allow rule.' },
-    { myth: 'The site works on the server, so the firewall is fine.', truth: 'Loopback traffic is never filtered. Test from a client.' },
-    { myth: 'Turning the firewall off for a minute is a harmless test.', truth: 'It opens every port on that network and is easily forgotten. Read the log and the rule\'s filters instead.' },
-    { myth: 'If Get-NetFirewallRule shows my local rule enabled, it is enforced.', truth: 'Not if Group Policy sets AllowLocalFirewallRules False: check -PolicyStore ActiveStore.' },
+    { myth: 'The rule I added first takes precedence.', truth: `There's no rule order here. A matching Block rule always wins over a matching Allow rule.` },
+    { myth: 'The site works on the server, so the firewall is fine.', truth: `Loopback traffic is never filtered, so that test tells you nothing. Test from a client.` },
+    { myth: 'Turning the firewall off for a minute is a harmless test.', truth: `It opens every port on that network, and it's easily forgotten. Read the log and the rule's filters instead.` },
+    { myth: 'If Get-NetFirewallRule shows my local rule enabled, it is enforced.', truth: `Not if Group Policy sets AllowLocalFirewallRules False. Check with -PolicyStore ActiveStore.` },
   ],
   checks: [
-    { q: 'What happens to an inbound packet that no rule matches?', a: 'The profile\'s default inbound action applies: Block, unless someone changed it.' },
-    { q: 'Which process owns IIS\'s port 80?', a: 'System (PID 4): http.sys, the kernel HTTP listener.' },
-    { q: 'What does SEND at the end of a pfirewall.log line mean?', a: 'The packet was leaving this machine: the outbound filter dropped it.' },
-    { q: 'Where do you add a rule when local rules are switched off by policy?', a: 'In the GPO, then gpupdate /force on the member.' },
+    { q: 'What happens to an inbound packet that no rule matches?', a: `The profile's default inbound action applies. That's Block, unless someone changed it.` },
+    { q: `Which process owns IIS's port 80?`, a: `System (PID 4). That's http.sys, the kernel HTTP listener.` },
+    { q: 'What does SEND at the end of a pfirewall.log line mean?', a: `The packet was leaving this machine, so it was the outbound filter that dropped it.` },
+    { q: 'Where do you add a rule when local rules are switched off by policy?', a: `In the GPO. Then run gpupdate /force on the member.` },
   ],
 };
 

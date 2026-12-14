@@ -166,53 +166,55 @@ export const WINDOWS_RDP_LESSON: Lesson = {
   moduleId: 'B',
   title: 'Windows Server administration and RDP',
   level: 'intermediate',
-  summary: 'Services, the event log, the firewall, the registry, Group Policy and WinRM on Windows Server, applied to the most common remote-access problem: an RDP connection that does not work, investigated layer by layer.',
+  summary: `You'll learn how services, the event log, the firewall, the registry, Group Policy and WinRM work on Windows Server. Then we apply all of them to the most common remote-access problem: an RDP connection that does not work, which we investigate layer by layer.`,
   concepts: ['win.services', 'win.rdp', 'ad.gpo', 'ad.kerberos', 'ad.dns', 'dns.resolution', 'net.routing', 'tcp.handshake'],
   mode: 'simulated',
   guide: WINDOWS_RDP_GUIDE,
   caseStudyIds: ['rdp-after-change', 'domain-login'],
 
   what: `
-Windows Server administration rests on a few building blocks, most with a Linux equivalent: services for [systemd units](#/lesson/systemd/what), the Event Viewer for the journal, Windows Defender Firewall for [nftables](#/lesson/nftables/what), the registry for files in /etc. The same diagnostic questions apply: **is it running, is it configured, is it reachable, is it allowed, and what does the log say?**
+Windows Server administration rests on a few building blocks, and if you know Linux, most of them will look familiar. Services play the part of [systemd units](#/lesson/systemd/what), the Event Viewer is the journal, Windows Defender Firewall stands in for [nftables](#/lesson/nftables/what), and the registry does the job of the files in /etc. You also ask the same diagnostic questions as on Linux: **is it running, is it configured, is it reachable, is it allowed, and what does the log say?**
 
 ### The building blocks
-- **Services and the Service Control Manager (SCM).** Long-running programs (DNS, DHCP, Remote Desktop Services, WinRM). Tools: \`services.msc\`, \`Get-Service\` / \`Start-Service\` / \`Restart-Service\`, \`sc.exe\`.
-- **Event Viewer** (\`eventvwr.msc\`, \`Get-WinEvent\`). System, Application and Security logs plus per-component "Applications and Services Logs".
-- **Windows Defender Firewall** (\`wf.msc\`, \`Get-NetFirewallRule\`). A stateful host firewall with three **profiles** (Domain, Private, Public) chosen per network.
-- **The registry** (\`regedit\`, \`reg query\`, \`Get-ItemProperty\`). Where services and most components keep their configuration.
-- **Group Policy** (\`gpedit.msc\` locally, the Group Policy Management Console in a domain, \`gpresult\` to see what applied). Central configuration that overrides local settings.
-- **PowerShell and WinRM.** Everything above can be done from PowerShell, locally or remotely over WinRM (\`Invoke-Command\`, \`Enter-PSSession\`): the way to repair a server whose RDP is broken.
+- **Services and the Service Control Manager (SCM).** Services are long-running programs (DNS, DHCP, Remote Desktop Services, WinRM), and the SCM is what manages them. Tools: \`services.msc\`, \`Get-Service\` / \`Start-Service\` / \`Restart-Service\`, \`sc.exe\`.
+- **Event Viewer** (\`eventvwr.msc\`, \`Get-WinEvent\`). This is where you read the System, Application and Security logs, plus the per-component "Applications and Services Logs".
+- **Windows Defender Firewall** (\`wf.msc\`, \`Get-NetFirewallRule\`). It's a stateful host firewall with three **profiles** (Domain, Private, Public), and one profile is chosen per network.
+- **The registry** (\`regedit\`, \`reg query\`, \`Get-ItemProperty\`). This is where services and most components keep their configuration.
+- **Group Policy** (\`gpedit.msc\` locally, the Group Policy Management Console in a domain, \`gpresult\` to see what applied). It's central configuration, and it overrides local settings.
+- **PowerShell and WinRM.** Everything above can be done from PowerShell, either locally or remotely over WinRM (\`Invoke-Command\`, \`Enter-PSSession\`). That makes it the way to repair a server whose RDP is broken.
 - **Active Directory.** Domain logons need a domain controller, DNS that can find it, and synchronised clocks.
 
 :::practice
-Q: Name the Windows equivalent of each Linux tool: systemctl, journalctl, nftables, files in /etc.
-A: **Services / Get-Service** (Service Control Manager), **Event Viewer / Get-WinEvent**, **Windows Defender Firewall**, the **registry** (plus Group Policy, which overrides local settings).
-Q: A setting changed in the local registry keeps reverting after about 90 minutes. Which building block is the likely cause?
-A: **Group Policy**: it reapplies its settings at every refresh and overrides the local value. Change it in the GPO.
+Q: Give the Windows equivalent of each of these Linux tools: systemctl, journalctl, nftables, files in /etc.
+A: **Services / Get-Service** (Service Control Manager), **Event Viewer / Get-WinEvent**, **Windows Defender Firewall**, and the **registry** (plus Group Policy, which overrides local settings).
+Q: A setting you changed in the local registry keeps reverting after about 90 minutes. Which building block is the likely cause?
+A: **Group Policy**: it reapplies its settings at every refresh and overrides the local value. Change the setting in the GPO.
 :::
 
 ### Remote Desktop Protocol (RDP)
-RDP gives you a graphical desktop on a remote Windows machine, as [SSH](#/lesson/ssh/what) gives you a text terminal. The server side is the **Remote Desktop Services** service (\`TermService\`), listening on **TCP and UDP port 3389**. It depends on everything underneath it, so it fails in many distinct ways: disabled, service stopped, port blocked, listener changed, NLA/CredSSP problems, missing user rights, domain authentication, DNS, routing, Group Policy.
+RDP gives you a graphical desktop on a remote Windows machine, in the same way that [SSH](#/lesson/ssh/what) gives you a text terminal. On the server side it's the **Remote Desktop Services** service (\`TermService\`), and it listens on **TCP and UDP port 3389**.
 
-> Examples: domain \`corp.lab\`, member server \`app01\` 10.0.20.21, DC \`dc01\` 10.0.20.5, client \`WS01\` 10.0.10.25; output representative of Windows Server 2022 and Windows 11 23H2. Simulated (sandbox and tickets): **win01** (10.0.20.30), a standalone Windows Server 2022 with a Windows PowerShell 5.1 console (services, event log, registry, Windows Defender Firewall, local accounts, NetTCPIP and DnsClient cmdlets, ipconfig, netstat, netsh, sc.exe, reg), reached from ws01 with \`xfreerdp /v:win01.corp.lab /u:alice\`. Domain logons (CORP\\alice, Kerberos tickets from dc01 after NLA) work once win01 joins the simulated domain ad.corp.lab ([Active Directory lesson](#/lesson/ad-kerberos/what), Lab 2); Group Policy is simulated too ([Group Policy lesson](#/lesson/gpo/what)).
+Why does RDP get a lesson of its own? Because it depends on everything underneath it, so it fails in many distinct ways: disabled, service stopped, port blocked, listener changed, NLA/CredSSP problems, missing user rights, domain authentication, DNS, routing, Group Policy.
+
+> Examples: domain \`corp.lab\`, member server \`app01\` 10.0.20.21, DC \`dc01\` 10.0.20.5, client \`WS01\` 10.0.10.25; the output is representative of Windows Server 2022 and Windows 11 23H2. Simulated (sandbox and tickets): **win01** (10.0.20.30), a standalone Windows Server 2022 with a Windows PowerShell 5.1 console (services, event log, registry, Windows Defender Firewall, local accounts, NetTCPIP and DnsClient cmdlets, ipconfig, netstat, netsh, sc.exe, reg), which you reach from ws01 with \`xfreerdp /v:win01.corp.lab /u:alice\`. Domain logons (CORP\\alice, Kerberos tickets from dc01 after NLA) work once win01 joins the simulated domain ad.corp.lab ([Active Directory lesson](#/lesson/ad-kerberos/what), Lab 2); Group Policy is simulated too ([Group Policy lesson](#/lesson/gpo/what)).
 
 :::practice
 Q: Which service provides RDP on a Windows server, and on which ports does it listen?
 A: **TermService** (Remote Desktop Services), on **TCP and UDP 3389**.
 Q: Why can RDP fail in more distinct ways than "the server is down"?
-A: It depends on many layers: RDP enabled, the service, the listener and its port, the firewall profile, NLA/CredSSP, domain authentication (DNS, DC, time), user rights and Group Policy. Each has its own error.
+A: Because it depends on many layers: RDP enabled, the service, the listener and its port, the firewall profile, NLA/CredSSP, domain authentication (DNS, DC, time), user rights and Group Policy. Each one has its own error.
 :::
 `,
 
   internals: `
 ### Services and the Service Control Manager
-\`services.exe\` (the SCM) starts services at boot in dependency order, stops them at shutdown, and records state changes in the **System** log.
-- **Startup types**: *Automatic* (start at boot), *Automatic (Delayed Start)* (about two minutes after the automatic ones, to speed up boot), *Manual* (started on demand, by another service or by a trigger), *Disabled* (cannot be started at all; error 1058). Startup type = "at boot", Status = "now": the same distinction as \`enabled\` vs \`active\` in systemd.
-- **Dependencies** are stored in the registry value \`DependOnService\` under \`HKLM\\SYSTEM\\CurrentControlSet\\Services\\<name>\`. \`Get-Service X -RequiredServices\` shows what X needs; \`-DependentServices\` shows what stops with X. Stopping a service with running dependents needs \`-Force\`.
-- **Recovery actions** (services.msc > Recovery, or \`sc.exe failure\`): restart the service, run a program, or reboot after the first, second and subsequent failures. They are the Windows \`Restart=on-failure\`.
-- **sc.exe**: \`sc.exe query X\` (state), \`sc.exe queryex X\` (state + PID), \`sc.exe qc X\` (configuration: start type, binary, dependencies, account), \`sc.exe enumdepend X\` (dependents). In PowerShell type \`sc.exe\`, because \`sc\` is an alias for Set-Content.
+\`services.exe\` (the SCM) starts services at boot in dependency order, stops them at shutdown, and records their state changes in the **System** log. Here's what you need to know about how it treats a service:
+- **Startup types**: *Automatic* (start at boot), *Automatic (Delayed Start)* (about two minutes after the automatic ones, to speed up boot), *Manual* (started on demand, by another service or by a trigger), *Disabled* (cannot be started at all; error 1058). Keep two things apart here: the startup type says what happens "at boot", and Status says what is true "now". It's the same distinction as \`enabled\` vs \`active\` in systemd.
+- **Dependencies** are stored in the registry value \`DependOnService\` under \`HKLM\\SYSTEM\\CurrentControlSet\\Services\\<name>\`. \`Get-Service X -RequiredServices\` shows what X needs, and \`-DependentServices\` shows what stops with X. If you stop a service that has running dependents, you need \`-Force\`.
+- **Recovery actions** (services.msc > Recovery, or \`sc.exe failure\`): restart the service, run a program, or reboot, and you choose one each for the first, second and subsequent failures. They are the Windows version of \`Restart=on-failure\`.
+- **sc.exe**: \`sc.exe query X\` (state), \`sc.exe queryex X\` (state + PID), \`sc.exe qc X\` (configuration: start type, binary, dependencies, account), \`sc.exe enumdepend X\` (dependents). In PowerShell you have to type \`sc.exe\` in full, because \`sc\` on its own is an alias for Set-Content.
 
-Key SCM events in the System log:
+When a service misbehaves, the SCM writes it down. These are the key SCM events to look for in the System log:
 | ID | Meaning |
 |---|---|
 | 7036 | The *X* service entered the running/stopped state |
@@ -224,18 +226,20 @@ Key SCM events in the System log:
 | 7040 | The start type of the *X* service was changed from ... to ... |
 
 :::practice
-Q: A service has startup type Manual and status Stopped after a reboot. Is that a fault?
-A: Not necessarily. **Manual** services start only on demand (by another service, a trigger or an admin). It is a fault only if something needs it running and nothing starts it; then the right fix may be Automatic.
-Q: The System log shows event **7034** for a service. What happened, and what is the difference from 7031?
+Q: After a reboot, a service has startup type Manual and status Stopped. Is that a fault?
+A: Not necessarily. **Manual** services start only on demand (by another service, a trigger or an admin). It's a fault only if something needs it running and nothing starts it; then the right fix may be Automatic.
+Q: The System log shows event **7034** for a service. What happened, and how does that differ from 7031?
 A: The service **terminated unexpectedly**. 7031 says the same but adds that a recovery action (such as a restart) will be taken; 7034 means no recovery action is configured.
 :::
 
 ### Event Viewer
-Logs are files in \`%SystemRoot%\\System32\\winevt\\Logs\\*.evtx\`. **Windows Logs** (Application, Security, System) plus **Applications and Services Logs** per component (for RDP: \`Microsoft-Windows-TerminalServices-LocalSessionManager/Operational\`, \`...-RemoteConnectionManager/Operational\`, \`Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational\`). Query them efficiently with a filter hashtable, which is evaluated by the event log service rather than in PowerShell:
+The logs are files in \`%SystemRoot%\\System32\\winevt\\Logs\\*.evtx\`. You'll find them in two groups: **Windows Logs** (Application, Security, System), plus **Applications and Services Logs** for each component (for RDP: \`Microsoft-Windows-TerminalServices-LocalSessionManager/Operational\`, \`...-RemoteConnectionManager/Operational\`, \`Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational\`).
+
+These logs get large, so query them efficiently with a filter hashtable. The reason it's faster is that the filter is evaluated by the event log service rather than in PowerShell:
 \`\`\`
 Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625; StartTime=(Get-Date).AddHours(-1)}
 \`\`\`
-RDP-related IDs:
+That command asks the Security log for failed logons (ID 4625) from the last hour. These are the RDP-related IDs you'll meet most:
 | Log | ID | Meaning |
 |---|---|---|
 | Security | 4624 | Logon succeeded. **Logon Type 10** = RemoteInteractive (RDP); **3** = network (also the NLA pre-authentication); 7 = unlock/reconnect |
@@ -247,62 +251,69 @@ RDP-related IDs:
 | RdpCoreTS | 140 | Connection from *ip* failed because the user name or password is not correct |
 
 :::practice
-Q: Security event 4624 shows Logon Type 3 just before a Logon Type 10 for the same user. What do the two mean for an RDP logon with NLA?
+Q: Security event 4624 shows Logon Type 3 right before a Logon Type 10 for the same user. What do the two mean for an RDP logon with NLA?
 A: Type **3** is the network logon used for the **NLA pre-authentication**; type **10** is the actual RemoteInteractive (RDP) session logon.
-Q: RemoteConnectionManager event 1149 shows the user authenticated, but they never got a desktop. Does 1149 prove the logon succeeded?
-A: **No.** 1149 only means authentication succeeded at the network level. Look at Security 4625 (with its Status) and the LocalSessionManager events (21/22) for the session logon itself.
+Q: RemoteConnectionManager event 1149 shows that the user authenticated, but they never got a desktop. Does 1149 prove the logon succeeded?
+A: **No.** 1149 only means authentication succeeded at the network level. For the session logon itself, look at Security 4625 (with its Status) and the LocalSessionManager events (21/22).
 :::
 
 ### Windows Defender Firewall
-Stateful, per-**profile**: *Domain* (the adapter can reach a DC of the joined domain), *Private*, *Public* (the default for unknown networks). Each rule applies to one or more profiles. The built-in group **"Remote Desktop"** contains "Remote Desktop - User Mode (TCP-In)", "Remote Desktop - User Mode (UDP-In)" and "Remote Desktop - Shadow (TCP-In)"; enabling RDP in the GUI enables them. They allow **port 3389** only. Rules can also come from Group Policy, and a block rule wins over an allow rule. The [Windows Defender Firewall lesson](#/lesson/windows-firewall/internals) covers rule conditions, the firewall log and policy rules in depth.
+The firewall is stateful, and it works per **profile**: *Domain* (the adapter can reach a DC of the joined domain), *Private*, and *Public* (the default for unknown networks). Each rule applies to one or more profiles, so a rule can be enabled and still do nothing if the active profile isn't one of its own.
+
+For RDP, the rules you care about are in the built-in group **"Remote Desktop"**. It contains "Remote Desktop - User Mode (TCP-In)", "Remote Desktop - User Mode (UDP-In)" and "Remote Desktop - Shadow (TCP-In)", and enabling RDP in the GUI enables them. They allow **port 3389** only. Rules can also come from Group Policy, and a block rule wins over an allow rule. If you want more, the [Windows Defender Firewall lesson](#/lesson/windows-firewall/internals) covers rule conditions, the firewall log and policy rules in depth.
 
 :::practice
-Q: The built-in Remote Desktop rules are enabled for the Domain profile only. A server shows its profile as Public. Can clients connect on 3389?
-A: **No.** The rules do not apply in the Public profile. Find out why the server does not detect the domain network (usually DNS cannot reach a DC) rather than enabling RDP for Public.
-Q: A local allow rule and a Group Policy block rule both match port 3389. Which wins?
+Q: The built-in Remote Desktop rules are enabled for the Domain profile only, and a server shows its profile as Public. Can clients connect on 3389?
+A: **No.** The rules do not apply in the Public profile. Find out why the server doesn't detect the domain network (usually DNS cannot reach a DC) rather than enabling RDP for Public.
+Q: A local allow rule and a Group Policy block rule both match port 3389. Which one wins?
 A: The **block** rule. In Windows Defender Firewall a block rule wins over an allow rule.
 :::
 
 ### Registry settings that control RDP
+RDP's configuration is a handful of registry values. These are the ones you'll check:
 - \`HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\fDenyTSConnections\`: 0 = allow, 1 = deny (the default after installing Windows Server).
-- \`...\\Terminal Server\\WinStations\\RDP-Tcp\\PortNumber\`: listener port (3389 = 0xd3d).
+- \`...\\Terminal Server\\WinStations\\RDP-Tcp\\PortNumber\`: the listener port (3389 = 0xd3d).
 - \`...\\RDP-Tcp\\UserAuthentication\`: 1 = require NLA.
 - \`...\\RDP-Tcp\\SecurityLayer\`: 0 = legacy RDP security, 1 = negotiate, 2 = TLS.
-- \`HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\`: the same settings from **Group Policy**, which override the values above.
+- \`HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\`: the same settings when they come from **Group Policy**. These override the values above, so always look here too.
 
 :::practice
 Q: \`fDenyTSConnections\` is 0 in \`HKLM\\SYSTEM\\...\\Terminal Server\`, but RDP is still refused as "disabled". Where else do you look?
 A: In the **policy** key \`HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\`: a Group Policy setting there overrides the local value.
 Q: Which value tells you whether the server requires NLA?
-A: \`UserAuthentication\` under the RDP-Tcp key: 1 means NLA is required.
+A: \`UserAuthentication\` under the RDP-Tcp key: 1 means that NLA is required.
 :::
 
 ### Remote Desktop Services
-- **TermService** ("Remote Desktop Services") owns the listener and the protocol. **UmRdpService** ("Remote Desktop Services UserMode Port Redirector") depends on it; **SessionEnv** ("Remote Desktop Configuration") supports it.
-- The **listener** RDP-Tcp is visible with \`qwinsta\` (\`query session\`) as \`rdp-tcp ... 65536 Listen\`. No such line, no RDP.
-- **NLA** (Network Level Authentication) uses **CredSSP**: TLS first, then Kerberos or NTLM inside it, all **before** a session is created. That protects the server from unauthenticated session creation, but it means a domain account can only authenticate if the server can reach a **domain controller** and the clocks agree.
-- **Certificates**: RDS generates a self-signed certificate (store \`Cert:\\LocalMachine\\Remote Desktop\`); in a domain you can deploy CA-issued certificates by Group Policy so clients stop warning.
-- **Restarting TermService disconnects every RDP session, including your own.** Restart it from the console, the hypervisor, iLO/iDRAC, or remotely with \`Invoke-Command -ComputerName app01 { Restart-Service TermService -Force }\` over WinRM.
+- **TermService** ("Remote Desktop Services") owns the listener and the protocol. Two other services sit around it: **UmRdpService** ("Remote Desktop Services UserMode Port Redirector") depends on it, and **SessionEnv** ("Remote Desktop Configuration") supports it.
+- The **listener** RDP-Tcp is what accepts connections. You can see it with \`qwinsta\` (\`query session\`) as \`rdp-tcp ... 65536 Listen\`. If that line is missing, there is no RDP.
+- **NLA** (Network Level Authentication) uses **CredSSP**: TLS first, then Kerberos or NTLM inside it, and all of that happens **before** a session is created. That protects the server from unauthenticated session creation. But it has a consequence: a domain account can only authenticate if the server can reach a **domain controller** and the clocks agree.
+- **Certificates**: RDS generates a self-signed certificate (store \`Cert:\\LocalMachine\\Remote Desktop\`). In a domain you can deploy CA-issued certificates by Group Policy, so that clients stop warning.
+- **Restarting TermService disconnects every RDP session, including your own.** So restart it from somewhere that doesn't depend on RDP: the console, the hypervisor, iLO/iDRAC, or remotely with \`Invoke-Command -ComputerName app01 { Restart-Service TermService -Force }\` over WinRM.
 
 :::practice
 Q: \`qwinsta\` lists \`rdp-tcp ... 65536 Listen\`. What does that line prove?
-A: The RDP **listener exists and is listening**: TermService is running and RDP is enabled. If clients still cannot connect, look at the firewall, the port and the network.
+A: That the RDP **listener exists and is listening**: TermService is running and RDP is enabled. If clients still can't connect, look at the firewall, the port and the network.
 Q: Why can a domain user fail NLA on a server whose clock is 10 minutes off, while the local Administrator still logs on?
 A: NLA authenticates domain accounts with **Kerberos**, which rejects clocks more than 5 minutes apart. Local accounts are checked against the local SAM and need no DC or Kerberos.
 :::
 
 ### WinRM
-The **WinRM** service ("Windows Remote Management (WS-Management)") listens on TCP **5985** (HTTP, messages still encrypted with Kerberos/NTLM) and **5986** (HTTPS). It is enabled by default on Windows Server 2012 and later; \`Enable-PSRemoting -Force\` enables it elsewhere (and creates firewall rules). \`Test-WSMan app01\` checks it. In a domain, Kerberos authenticates both sides; by IP or in a workgroup you must add the target to \`WSMan:\\localhost\\Client\\TrustedHosts\` (or use HTTPS).
+WinRM is your second way into a server, so it's worth knowing how it listens. The **WinRM** service ("Windows Remote Management (WS-Management)") listens on TCP **5985** (HTTP, though the messages are still encrypted with Kerberos/NTLM) and **5986** (HTTPS). It is enabled by default on Windows Server 2012 and later; elsewhere, \`Enable-PSRemoting -Force\` enables it (and creates the firewall rules). \`Test-WSMan app01\` checks that it answers.
+
+How does it know who you are? In a domain, Kerberos authenticates both sides. If you connect by IP or in a workgroup, Kerberos isn't available, so you must add the target to \`WSMan:\\localhost\\Client\\TrustedHosts\` (or use HTTPS).
 
 :::practice
 Q: You want to run commands on app01 by IP address from a workgroup laptop. Why does \`Enter-PSSession 10.0.20.21\` fail where \`Enter-PSSession app01.corp.lab\` from a domain machine works?
-A: By IP address (or from a workgroup) Kerberos cannot be used. The laptop must list the target in \`WSMan:\\localhost\\Client\\TrustedHosts\` (or use HTTPS on 5986).
+A: By IP address (or from a workgroup) Kerberos can't be used. The laptop must list the target in \`WSMan:\\localhost\\Client\\TrustedHosts\` (or use HTTPS on 5986).
 Q: Which command tests whether WinRM answers on a remote server?
 A: \`Test-WSMan SERVER\`.
 :::
 
 ### Active Directory dependencies
-A domain RDP logon needs: DNS that resolves the server and the DC SRV records (\`_ldap._tcp.dc._msdcs.corp.lab\`), a reachable DC (Kerberos 88, LDAP 389), a valid **secure channel** between app01 and the domain (\`nltest /sc_query:corp.lab\`), and **time** within 5 minutes (Kerberos). Any one failing breaks NLA for domain accounts while local accounts still work, a useful diagnostic contrast.
+What does a domain RDP logon need from the domain? Four things: DNS that resolves the server and the DC SRV records (\`_ldap._tcp.dc._msdcs.corp.lab\`), a reachable DC (Kerberos 88, LDAP 389), a valid **secure channel** between app01 and the domain (\`nltest /sc_query:corp.lab\`), and **time** within 5 minutes (Kerberos).
+
+If any one of them fails, NLA breaks for domain accounts while local accounts still work. That contrast is a useful diagnostic: it tells you the fault is in the domain dependency.
 
 :::practice
 Q: Name the four things a server needs so that domain accounts can pass NLA.
@@ -312,25 +323,27 @@ A: \`nltest /sc_query:corp.lab\` (or \`Test-ComputerSecureChannel\` in PowerShel
 :::
 
 ### Group Policy
-Computer settings apply at boot and every 90 minutes (with a random offset of up to 30); \`gpupdate /force\` applies now; \`gpresult /r /scope computer\` lists applied GPOs; \`gpresult /h report.html\` shows the **winning GPO per setting**. RDP-related settings:
+First, the timing and the tools. Computer settings apply at boot and every 90 minutes (with a random offset of up to 30); \`gpupdate /force\` applies them now; \`gpresult /r /scope computer\` lists the applied GPOs; and \`gpresult /h report.html\` shows the **winning GPO per setting**. These are the RDP-related settings and where to find them:
 - Computer Configuration > Administrative Templates > Windows Components > Remote Desktop Services > Remote Desktop Session Host > **Connections** > "Allow users to connect remotely by using Remote Desktop Services".
 - ... > Remote Desktop Session Host > **Security** > "Require user authentication for remote connections by using Network Level Authentication", "Require use of specific security layer for remote (RDP) connections".
-- Computer Configuration > Windows Settings > Security Settings > Local Policies > **User Rights Assignment** > "Allow log on through Remote Desktop Services" and "Deny log on through Remote Desktop Services". A GPO that defines a user right **replaces** the local list, so a baseline that lists only Administrators removes Remote Desktop Users (case study F).
+- Computer Configuration > Windows Settings > Security Settings > Local Policies > **User Rights Assignment** > "Allow log on through Remote Desktop Services" and "Deny log on through Remote Desktop Services". Watch out for this one: a GPO that defines a user right **replaces** the local list, so a baseline that lists only Administrators removes Remote Desktop Users (case study F).
 - Computer Configuration > Administrative Templates > System > Credentials Delegation > "Encryption Oracle Remediation" (CredSSP).
 
 :::practice
 Q: A GPO defines "Allow log on through Remote Desktop Services" with only the group Helpdesk-RDP. Can members of the local Remote Desktop Users group still log on through RDP?
 A: **No** (unless they are also in Helpdesk-RDP). A GPO that defines a user right **replaces** the local list.
-Q: Which command shows which GPO won for each setting on a computer?
+Q: Which command shows you which GPO won for each setting on a computer?
 A: \`gpresult /h report.html\` (the HTML report lists the winning GPO per setting).
 :::
 
 ### Windows networking basics for RDP
-\`Get-NetIPConfiguration\` (address, gateway, DNS servers per adapter), \`Resolve-DnsName\` (DNS only, unlike ping which also uses hosts and LLMNR), \`Test-NetConnection host -Port 3389\` (TCP test), \`Get-NetTCPConnection -State Listen\` (the \`ss -tlnp\` of Windows), \`Get-NetConnectionProfile\` (which firewall profile is active). A server whose DNS points at a public resolver cannot find its DC and may fall back to the Public profile: two failures from one setting.
+You'll use five cmdlets over and over: \`Get-NetIPConfiguration\` (address, gateway, DNS servers per adapter), \`Resolve-DnsName\` (DNS only, unlike ping which also uses hosts and LLMNR), \`Test-NetConnection host -Port 3389\` (TCP test), \`Get-NetTCPConnection -State Listen\` (the \`ss -tlnp\` of Windows), \`Get-NetConnectionProfile\` (which firewall profile is active).
+
+Here's why the DNS setting deserves a careful look. A server whose DNS points at a public resolver cannot find its DC, and because it can't find its DC it may fall back to the Public profile. That's two failures from one setting.
 
 :::practice
 Q: \`ping app01\` works but \`Resolve-DnsName app01.corp.lab\` fails. How can that be?
-A: ping also uses the **hosts file and LLMNR**; Resolve-DnsName asks only DNS. The name is found locally but DNS does not have it (or the client uses the wrong DNS server).
+A: ping also uses the **hosts file and LLMNR**, while Resolve-DnsName asks only DNS. The name is found locally but DNS doesn't have it (or the client uses the wrong DNS server).
 Q: Which cmdlet is the Windows equivalent of \`ss -tlnp\`?
 A: \`Get-NetTCPConnection -State Listen\`.
 :::
@@ -393,7 +406,7 @@ A: \`Get-NetTCPConnection -State Listen\`.
   ],
 
   configIntro: `
-RDP configuration lives in the registry, with **Group Policy values overriding the local ones**. The directives below are the values you check during an incident; for each, the policy equivalent is noted. Always \`reg export\` the key before changing it, and remember that changing the listener (port, certificate) requires restarting TermService, which disconnects every session.
+RDP's configuration lives in the registry, with **Group Policy values overriding the local ones**. So if a value in the registry and a policy value disagree, the policy wins. The directives below are the values you check during an incident, and for each one the policy equivalent is noted. Always run \`reg export\` on the key before you change it, so you can go back. And remember that changing the listener (port, certificate) requires restarting TermService, which disconnects every session.
 `,
 
   configFiles: [
@@ -442,6 +455,7 @@ RDP configuration lives in the registry, with **Group Policy values overriding t
 
   operateIntro: `
 ### Management tools
+These are the tools you'll open most often, and what each one is for:
 | Tool | Opens / does |
 |---|---|
 | \`services.msc\` | Services: status, startup type, dependencies, recovery actions |
@@ -454,7 +468,7 @@ RDP configuration lives in the registry, with **Group Policy values overriding t
 | \`sconfig\` | Text menu on Server Core and Desktop Experience (option 7: Remote Desktop) |
 
 :::practice
-Q: Which tool shows which GPOs were applied to a server and which one won for each setting?
+Q: Which tool shows you which GPOs were applied to a server and which one won for each setting?
 A: \`gpresult /h report.html\` (or \`gpresult /r\` for a summary).
 Q: On Server Core, which built-in menu lets you enable Remote Desktop?
 A: \`sconfig\` (option 7).
@@ -463,29 +477,29 @@ A: \`sconfig\` (option 7).
 `,
   troubleshootingIntro: `
 ### A complete RDP diagnostic process
-RDP fails at different stages: finding the server, reaching its port, authenticating, and being allowed to log on. Each stage has its own error message and its own place to look. Work through them in order.
+RDP fails at different stages: finding the server, reaching its port, authenticating, and being allowed to log on. Each stage has its own error message and its own place to look. So we work through them in order, and each step tells us where to go next.
 
-1. **Read the exact message on the client.** It tells you which stage failed (see the table below). If a user reports the problem, ask for a screenshot rather than a summary: "it doesn't work" and "an authentication error has occurred" point to very different causes.
-2. **Check from the client, bottom-up**, stopping at the first check that fails: \`Resolve-DnsName app01.corp.lab\` (does the name resolve?), \`Test-NetConnection app01 -TraceRoute\` (is there a route?), \`Test-NetConnection app01 -Port 3389\` (does TCP 3389 answer?).
+1. **Read the exact message on the client.** It tells you which stage failed (see the table below). If a user reports the problem, ask for a screenshot rather than a summary. Why? Because "it doesn't work" and "an authentication error has occurred" point to very different causes.
+2. **Check from the client, bottom-up**, and stop at the first check that fails: \`Resolve-DnsName app01.corp.lab\` (does the name resolve?), \`Test-NetConnection app01 -TraceRoute\` (is there a route?), \`Test-NetConnection app01 -Port 3389\` (does TCP 3389 answer?).
 3. **Get onto the server another way**: the console, the hypervisor, iLO/iDRAC, or PowerShell remoting over **WinRM** (\`Enter-PSSession app01\`). Never troubleshoot RDP in a way that depends on RDP working.
 4. **On the server, check in this order:**
-- Is RDP enabled? (\`fDenyTSConnections\` in the registry, including the Group Policy key, which overrides the local setting.)
-- Is TermService running? (\`Get-Service\`, and System events 7000/7031/7034/7040 for start failures, crashes and start-type changes.)
-- Is the listener present, on the expected port? (\`qwinsta\`, \`Get-NetTCPConnection\`, and the \`PortNumber\` registry value.)
-- Do the firewall rules allow it for the **active profile**? (\`Get-NetFirewallRule -DisplayGroup "Remote Desktop"\` and \`Get-NetConnectionProfile\`: a rule enabled only for Domain does nothing while the network is classed as Public.)
-5. **Authentication (NLA, using CredSSP).** Look at RdpCoreTS events 131/140 and Security event 4625. For domain accounts, check the path to the domain controller (\`nltest /sc_query:corp.lab\`), DNS to the DC, and time (\`w32tm /query /status\`). A quick test: try a **local** account. If the local account works and domain accounts do not, the problem is in the domain dependency, not in RDP.
-6. **Authorisation.** Security event 4625 with Logon Type 10 and Status 0xC000015B means the user lacks the right "Allow log on through Remote Desktop Services". \`gpresult /h\` shows which Group Policy object sets it.
-7. **Fix it in the right place** (the GPO, not a local override that the next policy refresh reverts), restart only what needs it, and **verify** from the client with the affected user.
+- Is RDP enabled? (Look at \`fDenyTSConnections\` in the registry, including the Group Policy key, which overrides the local setting.)
+- Is TermService running? (Use \`Get-Service\`, and System events 7000/7031/7034/7040 for start failures, crashes and start-type changes.)
+- Is the listener present, and on the expected port? (Use \`qwinsta\`, \`Get-NetTCPConnection\`, and the \`PortNumber\` registry value.)
+- Do the firewall rules allow it for the **active profile**? (Use \`Get-NetFirewallRule -DisplayGroup "Remote Desktop"\` and \`Get-NetConnectionProfile\`: a rule enabled only for Domain does nothing while the network is classed as Public.)
+5. **Authentication (NLA, using CredSSP).** Look at RdpCoreTS events 131/140 and Security event 4625. For domain accounts, check the path to the domain controller (\`nltest /sc_query:corp.lab\`), DNS to the DC, and time (\`w32tm /query /status\`). There's a quick test here: try a **local** account. If the local account works and domain accounts do not, the problem is in the domain dependency, not in RDP.
+6. **Authorisation.** Security event 4625 with Logon Type 10 and Status 0xC000015B means the user lacks the right "Allow log on through Remote Desktop Services". \`gpresult /h\` shows you which Group Policy object sets it.
+7. **Fix it in the right place** (that means the GPO, not a local override that the next policy refresh reverts), restart only what needs it, and **verify** from the client with the affected user.
 
 :::practice
-Q: \`Test-NetConnection app01 -Port 3389\` fails, but \`Resolve-DnsName\` and ping work. How do you get onto app01 to continue, and what do you check first there?
+Q: \`Test-NetConnection app01 -Port 3389\` fails, but \`Resolve-DnsName\` and ping work. How do you get onto app01 to continue, and what do you check first once you're there?
 A: Through the **console, hypervisor or WinRM** (\`Enter-PSSession app01\`), never via RDP. Then check, in order: RDP enabled (fDenyTSConnections, including the policy key), TermService running, the listener and its port, and the firewall rules for the active profile.
-Q: A local account can log on through RDP, domain accounts cannot. Where is the problem?
+Q: A local account can log on through RDP, but domain accounts cannot. Where is the problem?
 A: In the **domain dependency** of NLA: DNS to the DC, the secure channel (\`nltest /sc_query\`), or time. RDP itself works.
 :::
 
 ### Do not "fix" by weakening security
-Disabling NLA, setting CredSSP to "Vulnerable", adding users to Administrators or turning off the firewall can make a symptom go away. Each one is a workaround that leaves a security hole. If you ever use one to regain access, record it and undo it afterwards.
+You can make a symptom go away by disabling NLA, setting CredSSP to "Vulnerable", adding users to Administrators or turning off the firewall. None of those fixes the cause. Each one is a workaround that leaves a security hole. If you ever use one to regain access, record it and undo it afterwards.
 
 :::practice
 Q: To restore access quickly during an outage, you temporarily disabled NLA on a server. What must you do afterwards?

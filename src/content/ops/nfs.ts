@@ -132,75 +132,79 @@ export const NFS_LESSON: Lesson = {
   moduleId: 'F',
   title: 'File sharing (NFS)',
   level: 'intermediate',
-  summary: 'How an NFS server exports directories, how clients mount them from /etc/fstab, why user IDs must match across hosts, what root_squash does, and how to tell a firewall, an export list and a permission problem apart.',
+  summary: 'Here you\'ll see how an NFS server exports directories and how clients mount them from /etc/fstab. We\'ll go through why user IDs must match across hosts, what root_squash does, and how you can tell a firewall problem, an export list problem and a permission problem apart.',
   concepts: ['files.nfs', 'linux.permissions', 'fw.path'],
 
   what: `
 
-**NFS** (Network File System) lets clients **mount** a file server's directories into their own file tree (for example as /mnt/projects), where programs use them like a local disk.
+**NFS** (Network File System) lets clients **mount** a file server's directories into their own file tree, for example as /mnt/projects. Once a directory is mounted, programs on the client use it the same way they'd use a local disk.
 
-It combines a network service on TCP port 2049 (so routes and firewalls matter, see [Transport and DNS](#/lesson/transport/what)) with ordinary Linux file permissions based on user and group **numbers** (UID and GID). Most NFS surprises come from the second part.
+Two things come together in NFS. The first is a network service on TCP port 2049, which means routes and firewalls matter (see [Transport and DNS](#/lesson/transport/what)). The second is ordinary Linux file permissions, and those are based on user and group **numbers** (UID and GID). Most NFS surprises come from the second part.
 
 ### The pieces
-- **Exports** on the server: /etc/exports lists each shared directory, the clients allowed to mount it, and options (read-write or read-only, how root is treated). The kernel uses the **export table** loaded from it by \`exportfs -ra\`.
-- **Mounts** on the clients: \`mount -t nfs4 SERVER:/PATH DIR\`, or a line in /etc/fstab mounted at boot.
-- **Identities**: with the default security (sec=sys) the client sends **numbers** (UID, GID), and the server checks normal Unix permissions against them.
-- **Transport**: NFSv4 over TCP port 2049 (NFSv3 also needs rpcbind 111 and mountd).
+- **Exports** on the server: /etc/exports lists each shared directory, the clients that are allowed to mount it, and the options (read-write or read-only, and how root is treated). The kernel doesn't work from the file directly. It uses the **export table**, which \`exportfs -ra\` loads from that file.
+- **Mounts** on the clients: you either run \`mount -t nfs4 SERVER:/PATH DIR\` by hand, or you put a line in /etc/fstab so the share is mounted at boot.
+- **Identities**: with the default security (sec=sys) the client sends **numbers** (UID, GID), and the server checks normal Unix permissions against those numbers.
+- **Transport**: NFSv4 runs over TCP port 2049 (NFSv3 also needs rpcbind 111 and mountd).
 
-> Lab: **fs01** (10.0.20.60) is the file server; **ws01** mounts /srv/projects on /mnt/projects and **srv01** mounts /srv/software on /opt/software, both from /etc/fstab. Simulated: /etc/exports (client lists by network, address, name and wildcard; rw/ro, root_squash, no_root_squash, all_squash, anonuid/anongid), the export table and \`exportfs -v/-ra\`, \`showmount -e\`, \`mount\`/\`umount\`/\`mount -a\`/\`df\`, fstab mounts at boot with systemd's messages, TCP 2049/111 through routers and firewalls, numeric UID/GID mapping, root squashing, read-only exports and stale handles. Simplified: the mount is a synchronized view refreshed before and after each command (no partial I/O, locking or caching effects), NFSv4.2 only, sec=sys only, no Samba yet.
+> Lab: **fs01** (10.0.20.60) is the file server. **ws01** mounts /srv/projects on /mnt/projects and **srv01** mounts /srv/software on /opt/software, and both do it from /etc/fstab. Here's what the sandbox simulates: /etc/exports (client lists by network, address, name and wildcard; rw/ro, root_squash, no_root_squash, all_squash, anonuid/anongid), the export table and \`exportfs -v/-ra\`, \`showmount -e\`, \`mount\`/\`umount\`/\`mount -a\`/\`df\`, fstab mounts at boot with systemd's messages, TCP 2049/111 through routers and firewalls, numeric UID/GID mapping, root squashing, read-only exports and stale handles. Some things are simplified: the mount is a synchronized view that's refreshed before and after each command (so there are no partial I/O, locking or caching effects), it's NFSv4.2 only and sec=sys only, and there's no Samba yet.
 
 :::practice
 Q: Which file on the server lists what is shared, and which command makes the kernel use it?
-A: **/etc/exports**; \`exportfs -ra\` loads it into the export table.
+A: The file is **/etc/exports**, and \`exportfs -ra\` loads it into the export table.
 Q: Which file on a client makes an NFS share mount at every boot?
-A: **/etc/fstab** (a line with type nfs4 and \`_netdev\`).
+A: **/etc/fstab** (you add a line with type nfs4 and \`_netdev\`).
 :::
 `,
 
   internals: `
 ### 1. Exports: who may mount what
-Each line of /etc/exports is a directory followed by clients, each with its options:
+Each line of /etc/exports starts with a directory. After it come the clients, and each client has its own options in brackets:
 \`\`\`
 /srv/projects  10.0.10.0/24(rw,sync,no_subtree_check) 10.0.20.0/24(rw,sync,no_subtree_check)
 /srv/software  10.0.0.0/16(ro,sync,no_subtree_check)
 \`\`\`
-A client is a network, an address, a host name (resolved by the server), a wildcard (\`*.corp.lab\`) or \`*\` (everyone). **No space** between client and options: \`host (rw)\` means "host with default options, and everyone else read-write".
+What can you write as a client? A network, an address, a host name (the server resolves it), a wildcard (\`*.corp.lab\`) or \`*\` (everyone). Be careful to leave **no space** between the client and its options. If you write \`host (rw)\`, the server reads that as "host with default options, and everyone else read-write".
 
-The kernel does not read this file on its own. \`exportfs -ra\` (or starting/reloading nfs-server) loads it into the **export table**; \`exportfs -v\` shows that table. A client that is in the file but not in the table is refused: "access denied by server".
+The kernel doesn't read this file on its own. You load it into the **export table** with \`exportfs -ra\` (starting or reloading nfs-server does the same), and \`exportfs -v\` shows you that table. So a client can be in the file and still not be in the table. When that happens the client is refused with "access denied by server".
 
 :::practice
 Q: What is wrong with the line \`/srv/data 10.0.10.0/24 (rw)\`?
-A: The **space** before \`(rw)\`: it means "10.0.10.0/24 with default options (read-only), and **everyone else** read-write". Write \`10.0.10.0/24(rw)\`.
+A: It's the **space** before \`(rw)\`: the line now means "10.0.10.0/24 with default options (read-only), and **everyone else** read-write". Write \`10.0.10.0/24(rw)\` instead.
 Q: You edited /etc/exports and ran nothing else. Which command shows whether the change is active?
-A: \`exportfs -v\` shows the export table actually in use. It will not contain the change until \`exportfs -ra\`.
+A: \`exportfs -v\` shows the export table that's actually in use. Your change won't be in it until you run \`exportfs -ra\`.
 :::
 
 ### 2. Mounting
-\`mount -t nfs4 fs01.corp.lab:/srv/projects /mnt/projects\` connects to TCP 2049, asks for the export, and attaches it on the directory. From then on the server's files appear there; what was in the directory before is hidden until \`umount\`. In /etc/fstab:
+Let's take \`mount -t nfs4 fs01.corp.lab:/srv/projects /mnt/projects\` apart. It connects to TCP 2049, asks the server for the export, and attaches it on the directory. From then on the server's files appear there. Whatever was in the directory before is hidden until you run \`umount\`. To get the same mount at boot, you put this in /etc/fstab:
 \`\`\`
 fs01.corp.lab:/srv/projects  /mnt/projects  nfs4  defaults,_netdev  0  0
 \`\`\`
-systemd turns the line into **mnt-projects.mount** at boot. If the mount fails, the directory stays empty and local: programs that write there fill the client's own disk.
+At boot, systemd turns the line into a unit called **mnt-projects.mount**. Now think about what happens if the mount fails. The directory stays empty and local, so any program that writes there is filling the client's own disk.
 
 :::practice
 Q: An fstab NFS mount failed at boot, and a backup job wrote 20 GB into /mnt/backup anyway. Where did the data go?
-A: Onto the **client's own disk**: the mount was not there, so /mnt/backup was just an empty local directory.
+A: It went onto the **client's own disk**. The mount wasn't there, so /mnt/backup was only an empty local directory.
 Q: What does the \`_netdev\` option in an NFS fstab line tell systemd?
-A: That the mount needs the **network**, so systemd orders it after the network is up.
+A: It says the mount needs the **network**, so systemd orders it after the network is up.
 :::
 
 ### 3. Numbers, not names (sec=sys)
-The client sends the caller's **UID and GID** with each request; the server compares them with the file's owner and group numbers. Names are only for display: \`ls -l\` on each host translates numbers with its own /etc/passwd. If alice is 1000 on fs01 and 1001 on srv01, srv01's alice is a stranger on the share and sees alice's files as owned by "1000". Keep UIDs identical everywhere (central directory: LDAP/FreeIPA/AD with sssd), or use Kerberos (sec=krb5), which identifies users by principal.
+With each request, the client sends the caller's **UID and GID**. The server compares those with the file's owner and group numbers. Names are only for display: when you run \`ls -l\`, each host translates the numbers using its own /etc/passwd.
+
+Here's why that matters. Say alice is 1000 on fs01 and 1001 on srv01. Then srv01's alice is a stranger on the share, and she sees alice's files as owned by "1000".
+
+You have two ways to avoid this. You can keep UIDs identical everywhere, which in practice means a central directory (LDAP/FreeIPA/AD with sssd). Or you can use Kerberos (sec=krb5), which identifies users by principal instead of by number.
 
 :::practice
 Q: On the NFS server, files belong to bob (UID 1002). On a client, \`ls -l\` shows them as owned by "carol". What is going on?
-A: On the client, **UID 1002 is carol**. The server only sees the number; each host translates numbers to names with its own /etc/passwd. Align UIDs across hosts.
+A: On that client, **UID 1002 is carol**. The server only sees the number, and each host translates numbers to names with its own /etc/passwd. The fix is to align UIDs across hosts.
 Q: Which two approaches keep NFS identities consistent across many hosts?
-A: A **central directory** (LDAP, FreeIPA or AD with sssd) so UIDs are the same everywhere, or **Kerberos** (sec=krb5), which identifies users by principal.
+A: You can use a **central directory** (LDAP, FreeIPA or AD with sssd) so UIDs are the same everywhere, or **Kerberos** (sec=krb5), which identifies users by principal.
 :::
 
 ### 4. root_squash and friends
-The server cannot trust a client's root: anyone with root on a laptop could claim uid 0. **root_squash** (the default) maps uid 0 to **nobody** (65534). Root on a client can then only do what nobody may: on a root-owned directory with mode 755, nothing. Options:
+The server can't trust a client's root, because anyone with root on a laptop could claim uid 0. That's the reason for **root_squash** (the default), which maps uid 0 to **nobody** (65534). Root on a client can then only do what nobody is allowed to do. On a root-owned directory with mode 755, that's nothing. These are the options you can choose from:
 | Option | Effect |
 |---|---|
 | \`root_squash\` (default) | uid 0 → anonuid (65534, nobody) |
@@ -210,12 +214,13 @@ The server cannot trust a client's root: anyone with root on a laptop could clai
 
 :::practice
 Q: A drop box share must let every user write, and every file should end up owned by UID 5000. Which export options?
-A: \`rw,all_squash,anonuid=5000,anongid=5000\`.
+A: You'd use \`rw,all_squash,anonuid=5000,anongid=5000\`.
 Q: Why is \`no_root_squash\` dangerous on a share mounted by laptops?
-A: Anyone with root on one of those laptops becomes **root on the share**, and can read or change every file there.
+A: Anyone who has root on one of those laptops becomes **root on the share**, and can read or change every file there.
 :::
 
 ### 5. What failures look like
+Each kind of failure has its own message, and the message tells you which layer to look at:
 | Symptom | Layer |
 |---|---|
 | "Connection timed out" (mount), "RPC: Timed out" (showmount) | path / server firewall |
@@ -227,19 +232,21 @@ A: Anyone with root on one of those laptops becomes **root on the share**, and c
 
 :::practice
 Q: \`mount\` fails with "Connection refused". Which layer is it?
-A: The server answered but **nfsd is not running** (nothing listens on 2049).
+A: The server answered, but **nfsd is not running** (nothing listens on 2049).
 Q: A client suddenly gets "Stale file handle" in a directory that used to work. What changed?
-A: The server **stopped exporting** (or replaced) what the client still has mounted. Remount after checking the export.
+A: The server **stopped exporting** (or replaced) what the client still has mounted. Check the export first, then remount.
 :::
 
 ### 6. Security
-sec=sys trusts the client completely about who the user is: anyone with root on a listed client can become any UID. The export's client list and the network (firewall) are therefore the real access control: export to specific networks, never to \`*\`, keep root squashed, firewall 2049/111 to the client networks, and use sec=krb5p where clients are not trusted.
+With sec=sys, the server trusts the client completely about who the user is. Anyone with root on a listed client can become any UID. That means the real access control is the export's client list and the network (the firewall).
+
+So in practice: export to specific networks and never to \`*\`, keep root squashed, firewall 2049/111 to the client networks, and use sec=krb5p where you can't trust the clients.
 
 :::practice
 Q: With sec=sys, what really decides who may access an export?
-A: The export's **client list** and the **network/firewall**: the server believes whatever UID a listed client sends.
+A: The export's **client list** and the **network/firewall**. The server believes whatever UID a listed client sends.
 Q: Which TCP ports should a firewall allow from client networks for NFSv4, and which extra one for NFSv3 tools such as showmount?
-A: **2049** for NFSv4; **111** (rpcbind), plus mountd, for NFSv3 and showmount.
+A: For NFSv4 it's **2049**. For NFSv3 and showmount you also need **111** (rpcbind), plus mountd.
 :::
 
 `,
@@ -280,9 +287,9 @@ A: **2049** for NFSv4; **111** (rpcbind), plus mountd, for NFSv3 and showmount.
   ],
 
   configIntro: `
-Configuration lives at both ends:
-- **On the server**: /etc/exports (what, to whom, how), loaded with \`exportfs -ra\`; the ownership and modes of the exported directories; the firewall.
-- **On each client**: the /etc/fstab line (server, export path, mount point, options) and the users' UIDs/GIDs.
+With NFS you configure both ends, so let's take them one at a time:
+- **On the server**: /etc/exports says what is shared, to whom, and how, and you load it with \`exportfs -ra\`. The ownership and modes of the exported directories count as configuration too, and so does the firewall.
+- **On each client**: the /etc/fstab line (server, export path, mount point, options), and the users' UIDs/GIDs.
 `,
 
   configFiles: [
@@ -308,32 +315,32 @@ Configuration lives at both ends:
 
   operateIntro: `
 ### Before you change a share
-- After editing /etc/exports: \`exportfs -ra\`, then \`exportfs -v\`. Removing a client breaks its existing mounts.
-- After editing /etc/fstab: \`mount -a\` now, not at the next reboot.
-- Before adding a client or user: compare \`id USER\` on the client and the server.
+- After you edit /etc/exports, run \`exportfs -ra\` and then \`exportfs -v\` to check the result. Keep in mind that removing a client breaks its existing mounts.
+- After you edit /etc/fstab, run \`mount -a\` now. Don't leave the test until the next reboot.
+- Before you add a client or a user, compare \`id USER\` on the client and on the server.
 
 :::practice
 Q: You remove a client network from an export and run \`exportfs -ra\`. What happens to clients in that network that have the share mounted?
-A: Their existing mounts **break** (errors such as stale handles or access denied). Plan the change with their owners.
+A: Their existing mounts **break** (with errors such as stale handles or access denied). Plan the change with their owners.
 Q: You added a line to /etc/fstab on a client. Why run \`mount -a\` now instead of waiting for the next reboot?
-A: To find a mistake **now**: a bad fstab line discovered at boot can leave the share missing (or delay the boot).
+A: So that you find a mistake **now**. A bad fstab line that's only discovered at boot can leave the share missing (or delay the boot).
 :::
 
 `,
   troubleshootingIntro: `
 ### Mounted? Allowed? Who am I? May I?
-NFS access passes four gates in order. Each question below matches one gate, and each fails with a different message.
+Think of NFS access as passing four gates, in order. Each question below matches one gate, and each gate fails with a different message.
 
-1. **Is it mounted?** \`mount -t nfs4\` and \`df -h\` show active NFS mounts. If the share is not mounted, run \`mount -a\` and read the error: timed out (the network or a firewall), refused (nothing listens on port 2049) or access denied (the server does not export it to you).
-2. **Is this client allowed?** On the server, \`exportfs -v\` (or \`showmount -e SERVER\` from the client) shows the export table that is actually loaded. Is the client's address covered? Remember that editing /etc/exports changes nothing until \`exportfs -ra\` loads it.
-3. **Who am I on the server?** NFS sends user and group **numbers**, not names. Compare \`id\` on the client with \`ls -ln\` (numeric owners). root on the client is turned into "nobody" on the server (**root_squash**), and every other user must have the same number on both machines.
-4. **May I?** Check \`ls -ld\` of the directory on the server for that number. "Read-only file system" means the export or the mount is read-only (ro).
+1. **Is it mounted?** \`mount -t nfs4\` and \`df -h\` show you the active NFS mounts. If the share isn't mounted, run \`mount -a\` and read the error, because it tells you where to look: timed out (the network or a firewall), refused (nothing listens on port 2049) or access denied (the server doesn't export it to you).
+2. **Is this client allowed?** On the server, \`exportfs -v\` shows the export table that is actually loaded (from the client you can use \`showmount -e SERVER\`). Is the client's address covered? Remember that editing /etc/exports changes nothing until \`exportfs -ra\` loads it.
+3. **Who am I on the server?** NFS sends user and group **numbers**, not names. Compare \`id\` on the client with \`ls -ln\` (which shows numeric owners). Two things to check here: root on the client is turned into "nobody" on the server (**root_squash**), and every other user must have the same number on both machines.
+4. **May I?** On the server, check \`ls -ld\` of the directory and see what it allows for that number. If you get "Read-only file system", the export or the mount is read-only (ro).
 
 :::practice
 Q: \`mount -a\` on a client fails with "access denied by server while mounting". Which gate, and where do you look?
-A: Gate 2, **is this client allowed**: check \`exportfs -v\` on the server (and whether /etc/exports was loaded with \`exportfs -ra\`).
+A: That's gate 2, **is this client allowed**. Check \`exportfs -v\` on the server (and whether /etc/exports was loaded with \`exportfs -ra\`).
 Q: The share is mounted and allowed, but user tom gets "Permission denied" writing to a directory owned by tom on the server. What do you compare?
-A: **UID numbers**: \`id tom\` on the client versus \`ls -ln\` on the server. If the numbers differ, the server does not see tom as the owner.
+A: You compare **UID numbers**: \`id tom\` on the client versus \`ls -ln\` on the server. If the numbers differ, the server doesn't see tom as the owner.
 :::
 
 `,
@@ -365,54 +372,54 @@ A: **UID numbers**: \`id tom\` on the client versus \`ls -ln\` on the server. If
 // --- Primer -------------------------------------------------------------------------
 
 export const NFS_PRIMER: Primer = {
-  oneLiner: 'A file server **exports** directories; clients **mount** them so the server\'s files appear in their own file tree. With NFS the server checks each access against the user\'s **number** (UID), and treats the client\'s root as **nobody**.',
+  oneLiner: 'A file server **exports** directories, and clients **mount** them so that the server\'s files show up in their own file tree. With NFS, the server checks each access against the user\'s **number** (UID), and it treats the client\'s root as **nobody**.',
   analogy: `
-A company archive lends out drawers. The archive keeps a list of which departments may borrow which drawer; adding a department to the list on paper does nothing until the archivist copies it into the register at the desk (\`exportfs -ra\`).
+Picture a company archive that lends out drawers. The archive keeps a list of which departments may borrow which drawer. Here's the catch: adding a department to the list on paper does nothing until the archivist copies it into the register at the desk (\`exportfs -ra\`).
 
-Staff don't show ID cards, they just say their staff number. If Alice is number 1000 at head office but 1001 in the branch office, the archive thinks the branch Alice is somebody else. And anyone who claims to be "the boss" (root) is treated as an anonymous visitor (nobody), because anyone could claim that.`,
+Staff don't show ID cards. They only say their staff number. So if Alice is number 1000 at head office but 1001 in the branch office, the archive thinks the branch Alice is somebody else. And what about someone who claims to be "the boss" (root)? They're treated as an anonymous visitor (nobody), because anyone could claim that.`,
   ideas: [
     {
       title: 'Exports: the server decides who may mount',
-      explain: '/etc/exports lists directories, clients and options; `exportfs -ra` loads it, `exportfs -v` shows what is actually in force.',
-      example: 'fs01 exports /srv/projects to 10.0.10.0/24 and 10.0.20.0/24 (rw) and /srv/software to 10.0.0.0/16 (ro).',
+      explain: `/etc/exports lists the directories, the clients and the options. The file does nothing until \`exportfs -ra\` loads it, and \`exportfs -v\` shows you what is actually in force.`,
+      example: 'On fs01, /srv/projects is exported to 10.0.10.0/24 and 10.0.20.0/24 (rw), and /srv/software is exported to 10.0.0.0/16 (ro).',
     },
     {
       title: 'Mounts: the client attaches it to a directory',
-      explain: '`mount -t nfs4 SERVER:/PATH DIR`, or an /etc/fstab line mounted at boot. If it fails, the directory is just an empty local folder.',
-      example: 'ws01\'s fstab mounts fs01.corp.lab:/srv/projects on /mnt/projects; `mount -t nfs4` shows it, `df -h` shows the server\'s disk.',
+      explain: `You run \`mount -t nfs4 SERVER:/PATH DIR\`, or you add an /etc/fstab line so it's mounted at boot. If the mount fails, the directory is only an empty local folder.`,
+      example: `ws01's fstab mounts fs01.corp.lab:/srv/projects on /mnt/projects. To see it, run \`mount -t nfs4\`, and \`df -h\` shows the server's disk.`,
     },
     {
       title: 'Numbers, not names',
-      explain: 'The client sends UID and GID; the server checks permissions with them. The same user needs the same number everywhere.',
-      example: 'alice is uid 1000 on fs01 and ws01, so her files on the share show as "alice" on both. A host where alice is 1001 sees them as "1000".',
+      explain: 'The client sends a UID and a GID, and the server checks permissions with those. That\'s why the same user needs the same number everywhere.',
+      example: 'alice is uid 1000 on fs01 and on ws01, so her files on the share show as "alice" on both. A host where alice is 1001 sees them as owned by "1000".',
     },
     {
       title: 'root is nobody (root_squash)',
-      explain: 'By default the server maps the client\'s root to nobody (65534), so root on a client cannot take over the server\'s files.',
-      example: 'On ws01, `touch /mnt/projects/x` as root says "Permission denied"; as alice it works.',
+      explain: 'By default the server maps the client\'s root to nobody (65534). The point is that root on a client can\'t take over the server\'s files.',
+      example: `Try it on ws01: \`touch /mnt/projects/x\` as root says "Permission denied", but as alice it works.`,
     },
   ],
   walkthrough: {
     title: 'alice saves a file on the share',
     steps: [
-      { label: 'Mounted', detail: 'At boot ws01 mounted fs01.corp.lab:/srv/projects on /mnt/projects (TCP 2049).' },
-      { label: 'Allowed', detail: 'fs01\'s export table lists 10.0.10.0/24 with rw for /srv/projects.' },
-      { label: 'Identity', detail: 'alice runs `echo draft > /mnt/projects/notes.txt`; the request carries uid 1000.' },
-      { label: 'Permission', detail: 'fs01 checks /srv/projects (owner 1000, mode 775): the owner may write.' },
-      { label: 'Result', detail: '`ls -l /srv/projects/notes.txt` on fs01 shows alice as owner.' },
+      { label: 'Mounted', detail: 'At boot, ws01 mounted fs01.corp.lab:/srv/projects on /mnt/projects (over TCP 2049).' },
+      { label: 'Allowed', detail: 'When fs01 looks in its export table, it finds 10.0.10.0/24 listed with rw for /srv/projects.' },
+      { label: 'Identity', detail: `alice runs \`echo draft > /mnt/projects/notes.txt\`, and the request carries uid 1000.` },
+      { label: 'Permission', detail: 'fs01 checks /srv/projects (owner 1000, mode 775) and finds that the owner may write.' },
+      { label: 'Result', detail: `Run \`ls -l /srv/projects/notes.txt\` on fs01 and it shows alice as the owner.` },
     ],
   },
   misconceptions: [
-    { myth: 'Editing /etc/exports takes effect immediately.', truth: 'Only after exportfs -ra (or restarting the NFS server).' },
-    { myth: 'root can write anywhere, also on NFS.', truth: 'With root_squash (the default) root on a client is nobody on the server.' },
-    { myth: 'The same user name means the same user.', truth: 'NFS (sec=sys) compares UIDs; names are only display.' },
-    { myth: 'An empty mount point means the share is empty.', truth: 'Often the mount failed and you see the local directory: check mount -t nfs4.' },
+    { myth: 'Editing /etc/exports takes effect immediately.', truth: 'It only takes effect after you run exportfs -ra (or restart the NFS server).' },
+    { myth: 'root can write anywhere, also on NFS.', truth: 'With root_squash (the default), root on a client is nobody on the server.' },
+    { myth: 'The same user name means the same user.', truth: 'NFS (sec=sys) compares UIDs. The names are only there for display.' },
+    { myth: 'An empty mount point means the share is empty.', truth: 'Often the mount failed and what you see is the local directory. Check with mount -t nfs4.' },
   ],
   checks: [
     { q: 'Which command loads /etc/exports into the server\'s export table?', a: 'exportfs -ra' },
     { q: 'Which TCP port does NFSv4 use?', a: '2049' },
-    { q: 'A root cron job on a client gets "Permission denied" writing to a rw NFS share. Why?', a: 'root_squash maps it to nobody, which may not write to the directory.' },
-    { q: 'ls -l on a client shows "1000" as the owner of the share\'s files. What does that tell you?', a: 'The files belong to uid 1000 and no user on this client has that number: the UIDs differ between hosts.' },
+    { q: 'A root cron job on a client gets "Permission denied" when it writes to a rw NFS share. Why?', a: 'Because root_squash maps it to nobody, and nobody may not write to the directory.' },
+    { q: 'On a client, ls -l shows "1000" as the owner of the share\'s files. What does that tell you?', a: 'The files belong to uid 1000 and no user on this client has that number, so the UIDs differ between hosts.' },
   ],
 };
 

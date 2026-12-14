@@ -216,161 +216,177 @@ export const DOCKER_LESSON: Lesson = {
   moduleId: 'E',
   title: 'Docker and container troubleshooting',
   level: 'intermediate',
-  summary: 'How the Docker daemon, containerd, images, volumes, bridge networks and published ports fit together, how to find why a container exits or cannot be reached, and when to restart a container, recreate it, or (rarely) restart the daemon.',
+  summary: `We'll look at how the Docker daemon, containerd, images, volumes, bridge networks and published ports fit together. Then you'll learn how to find out why a container exits or can't be reached, and how to decide when to restart a container, when to recreate it, and when (rarely) to restart the daemon.`,
   concepts: ['docker.lifecycle', 'docker.networking', 'net.nat', 'fw.path', 'dns.resolution', 'linux.permissions', 'svc.systemd', 'svc.listening', 'logs.journal', 'ops.recovery'],
 
   what: `
 
-**Docker** runs applications in **containers**: an application packaged with its libraries, language runtime and configuration, so it runs the same way on any Docker host.
+**Docker** runs applications in **containers**. A container is an application packaged together with its libraries, its language runtime and its configuration. Because everything it needs travels with it, it runs the same way on any Docker host.
 
-A container is an ordinary Linux process (plus its children) that shares the host's kernel but gets a private view of the system:
-- **Namespaces** give it its own filesystem (mount table and root directory), network stack (interfaces, addresses, ports), process IDs, hostname and inter-process communication.
-- **cgroups** (control groups) limit its memory, CPU and number of processes.
+So what is a container on the host? It's an ordinary Linux process (plus its children). It shares the host's kernel, but it gets a private view of the system, and two kernel features provide that:
+- **Namespaces** give it its own filesystem (mount table and root directory), its own network stack (interfaces, addresses, ports), its own process IDs, its own hostname and its own inter-process communication.
+- **cgroups** (control groups) limit how much memory and CPU it can use, and how many processes it can have.
 
-Its files come from an **image**: read-only **layers** with the application and its userland, plus a thin writable layer per container. Nothing else is started, so a container starts in a second or two.
+Where do its files come from? From an **image**. An image is a set of read-only **layers** that hold the application and its userland, and each container gets a thin writable layer on top. Nothing else is started: there's no second kernel to boot and no other system services. That's why a container starts in a second or two.
 
 ### The pieces
-- **docker** (CLI) → **/var/run/docker.sock** → **dockerd** (the Docker Engine daemon, \`docker.service\`) → **containerd** (\`containerd.service\`) → **containerd-shim-runc-v2** (one per container) → **runc** (creates the namespaces and starts the process).
-- **Images and layers** (overlay2 under \`/var/lib/docker\`), pulled from **registries** such as Docker Hub or \`registry.corp.lab\`.
-- **Volumes** (managed by Docker, survive container removal) and **bind mounts** (a host directory mapped in).
-- **Networks**: the default bridge \`docker0\` (172.17.0.0/16), **user-defined bridges** (with built-in DNS), \`host\`, \`none\`, \`macvlan\`.
-- **Docker Compose v2** (\`docker compose\`): a CLI plugin that creates the containers, networks and volumes of a multi-service application from \`compose.yaml\`. A new version is deployed by pulling a new image tag and recreating the container.
+- Follow a command from left to right: **docker** (CLI) → **/var/run/docker.sock** → **dockerd** (the Docker Engine daemon, \`docker.service\`) → **containerd** (\`containerd.service\`) → **containerd-shim-runc-v2** (one per container) → **runc** (this is the piece that creates the namespaces and starts the process).
+- **Images and layers** are stored with overlay2 under \`/var/lib/docker\`. They're pulled from **registries** such as Docker Hub or \`registry.corp.lab\`.
+- For data you have **volumes**, which Docker manages and which survive when the container is removed, and **bind mounts**, where a host directory is mapped into the container.
+- **Networks** come in several kinds: the default bridge \`docker0\` (172.17.0.0/16), **user-defined bridges** (these have built-in DNS), \`host\`, \`none\` and \`macvlan\`.
+- **Docker Compose v2** (\`docker compose\`) is a CLI plugin. It reads \`compose.yaml\` and creates the containers, networks and volumes of a multi-service application from it. To deploy a new version, you pull a new image tag and recreate the container.
 
 :::practice
-Q: A user who is not root runs \`docker ps\` and gets "permission denied while trying to connect to the Docker daemon socket". Which piece refuses them?
+Q: A user who isn't root runs \`docker ps\` and gets "permission denied while trying to connect to the Docker daemon socket". Which piece is refusing them?
 A: The Unix socket **/var/run/docker.sock**: only root and members of the \`docker\` group may use it. (Membership is effectively root access, so grant it carefully.)
-Q: Which data survives \`docker rm\` of a container: its writable layer, a named volume, a bind-mounted host directory?
-A: The **named volume** and the **bind-mounted directory**. The writable layer is deleted with the container.
+Q: You run \`docker rm\` on a container. Which of these survives: its writable layer, a named volume, a bind-mounted host directory?
+A: The **named volume** and the **bind-mounted directory** survive. The writable layer is deleted with the container.
 :::
 
 ### How it connects to earlier lessons
-- Each container gets a virtual interface and an IP address on a Linux bridge (a [virtual switch](#/lesson/netif/what)).
-- The host [routes and NATs](#/lesson/nat/what) container traffic to the outside. A published port is a DNAT rule from a host port to the container's port.
-- Docker adds its rules to the host [firewall](#/lesson/nftables/what).
-- The Docker daemon, which starts and supervises containers, is itself a [systemd service](#/lesson/systemd/what).
+- Each container gets a virtual interface and an IP address on a Linux bridge, which is a [virtual switch](#/lesson/netif/what) like the ones you've already seen.
+- The host [routes and NATs](#/lesson/nat/what) container traffic to the outside. When you publish a port, what you get is a DNAT rule from a host port to the container's port.
+- Docker adds its own rules to the host [firewall](#/lesson/nftables/what).
+- The Docker daemon starts and supervises the containers, and it is itself a [systemd service](#/lesson/systemd/what).
 
 :::practice
-Q: A container's published port 8080 is reachable. Which earlier-lesson mechanism makes traffic to host port 8080 arrive at the container's port 80?
+Q: A container's published port 8080 is reachable. Which mechanism from an earlier lesson makes traffic to host port 8080 arrive at the container's port 80?
 A: A **DNAT** rule (destination NAT), the same mechanism as a port forward on a router.
 Q: What does a container's eth0 connect to on the host?
 A: A **veth pair**, whose other end is a port of a Linux **bridge** (docker0 or a br-… user-defined network): a virtual switch.
 :::
 
 ### Where you meet it
-Internal web applications, CI runners, monitoring stacks (Prometheus/Grafana), reverse proxies, databases for development, vendor appliances shipped as images.
+You'll find Docker behind internal web applications, CI runners, monitoring stacks (Prometheus/Grafana), reverse proxies, databases for development, and vendor appliances that are shipped as images.
 
-> Output shown: **Docker Engine 27.3** and **Docker Compose v2.29** on **Ubuntu 24.04 LTS** (iptables backend, userland proxy enabled). Docker Engine 28 adds a DOCKER-FORWARD chain; DOCKER-USER and the behaviour described here remain.
+> The output shown in this lesson comes from **Docker Engine 27.3** and **Docker Compose v2.29** on **Ubuntu 24.04 LTS** (iptables backend, userland proxy enabled). Docker Engine 28 adds a DOCKER-FORWARD chain. DOCKER-USER and the behaviour described here remain.
 >
-> Simulated on **dock01** (10.0.20.40, Debian 12, Docker Engine 26, **nftables** backend: dockerd's rules appear as \`table ip nat\` and \`table ip filter\` in \`nft list ruleset\`): \`docker run/ps/logs/inspect/exec/start/stop/rm/port/network/pull/info\`, \`docker compose up/down/ps/logs/config\`, published ports (DNAT and docker-proxy), default and user-defined networks with embedded DNS, restart policies across reboots, \`/etc/docker/daemon.json\`, the docker group; images nginx:1.25, postgres:16, corp/inventory:1.4. Not simulated: building images, healthchecks, resource limits, volumes' contents, ufw and Podman.
+> The lab simulates this on **dock01** (10.0.20.40, Debian 12, Docker Engine 26, **nftables** backend: dockerd's rules appear as \`table ip nat\` and \`table ip filter\` in \`nft list ruleset\`). You can use \`docker run/ps/logs/inspect/exec/start/stop/rm/port/network/pull/info\`, \`docker compose up/down/ps/logs/config\`, published ports (DNAT and docker-proxy), default and user-defined networks with embedded DNS, restart policies across reboots, \`/etc/docker/daemon.json\` and the docker group. The images are nginx:1.25, postgres:16 and corp/inventory:1.4. Not simulated: building images, healthchecks, resource limits, volumes' contents, ufw and Podman.
 `,
 
   internals: `
 ### 1. From \`docker run\` to a process
-\`docker run -d --name web -p 8080:8000 registry.corp.lab/inventory-web:1.4.2\`:
-1. The CLI sends API calls over \`/var/run/docker.sock\`. If the image is missing, dockerd **pulls** it: resolves the registry name, authenticates, downloads the manifest for the host's CPU architecture, then each layer.
-2. dockerd **creates** the container (state \`created\`): config, writable layer, network endpoint, mounts, \`/etc/hosts\`, \`/etc/resolv.conf\`.
-3. dockerd asks **containerd** to start it; containerd starts a **shim**, which runs **runc**: new namespaces, cgroup limits, pivot into the image's root filesystem, exec the **ENTRYPOINT/CMD** as PID 1. runc exits; the shim remains the parent (state \`running\`).
-4. For \`-p\`, dockerd installs NAT rules and starts \`docker-proxy\`.
+Let's follow one command all the way through and see what each piece does: \`docker run -d --name web -p 8080:8000 registry.corp.lab/inventory-web:1.4.2\`
+1. The CLI sends API calls over \`/var/run/docker.sock\`. It does nothing else itself. If the image is missing, dockerd **pulls** it: it resolves the registry name, authenticates, downloads the manifest for the host's CPU architecture, and then downloads each layer.
+2. dockerd **creates** the container (state \`created\`). At this point it prepares the config, the writable layer, the network endpoint, the mounts, \`/etc/hosts\` and \`/etc/resolv.conf\`.
+3. dockerd asks **containerd** to start it. containerd starts a **shim**, and the shim runs **runc**. runc sets up the new namespaces and the cgroup limits, pivots into the image's root filesystem, and execs the **ENTRYPOINT/CMD** as PID 1. Then runc exits, and the shim stays behind as the parent (state \`running\`).
+4. Because we asked for \`-p\`, dockerd installs NAT rules and starts \`docker-proxy\`.
 
 :::practice
 Q: \`docker run\` hangs at "Pulling fs layer" for a new image. Which component is doing the download, the CLI or dockerd?
 A: **dockerd**. The CLI only sends API calls over /var/run/docker.sock; the daemon resolves the registry, authenticates and downloads the layers.
-Q: After a container started, which process is the parent of the container's main process: runc, containerd or the shim?
+Q: Once a container has started, which process is the parent of the container's main process: runc, containerd or the shim?
 A: The **shim** (containerd-shim-runc-v2). runc creates the container and exits.
 :::
 
 ### 2. Lifecycle and exit codes
-**Restart versus recreate.** A container's environment variables, published ports, mounts, network and command are fixed **when the container is created**. \`docker restart web\` and \`docker compose restart web\` stop and start the **same** container, so they keep the old settings even if compose.yaml or .env changed. To apply new settings the container must be **recreated**: \`docker compose up -d\` compares the file with the running containers and recreates only the services whose configuration changed (named volumes, and so the data, are kept). With plain docker: \`docker rm -f web\` and \`docker run …\` again.
+**Restart versus recreate.** A container's environment variables, published ports, mounts, network and command are fixed **when the container is created**. \`docker restart web\` and \`docker compose restart web\` stop and start the **same** container. That means they keep the old settings, even if compose.yaml or .env changed in the meantime.
 
-States: **created → running → (paused) → exited**, plus **restarting** (restart policy waiting to start it again) and **dead** (removal failed). **A container lives exactly as long as its main process.** If PID 1 exits, the container is \`Exited (code)\`. The code tells you who ended it:
-- **0**: the process finished normally (a shell with no input, a one-shot script). Not a crash, but no service either.
-- **1** (or other small numbers): the application reported an error. Read \`docker logs\`.
-- **125**: Docker itself failed to create/start the container (bad option, port already allocated).
-- **126**: the command exists but cannot be executed (permissions, wrong format).
+To apply new settings, the container must be **recreated**. \`docker compose up -d\` compares the file with the running containers and recreates only the services whose configuration changed. Named volumes are kept, and so is the data in them. With plain docker, you run \`docker rm -f web\` and then \`docker run …\` again.
+
+A container moves through these states: **created → running → (paused) → exited**. There are two more you'll see: **restarting** (the restart policy is waiting to start it again) and **dead** (removal failed).
+
+Here's the rule to remember: **A container lives exactly as long as its main process.** If PID 1 exits, the container becomes \`Exited (code)\`. And the code tells you who ended it:
+- **0**: the process finished normally (a shell with no input, a one-shot script). That's not a crash, but it's not a running service either.
+- **1** (or other small numbers): the application itself reported an error. Read \`docker logs\`.
+- **125**: Docker itself failed to create/start the container (a bad option, or a port that's already allocated).
+- **126**: the command exists but can't be executed (permissions, wrong format).
 - **127**: the command was not found (\`exec: "gunicorn": executable file not found in $PATH\`).
-- **137** = 128 + 9 (**SIGKILL**): the kernel **OOM killer** (\`docker inspect\` shows \`"OOMKilled": true\`) or \`docker kill\`, or \`docker stop\` after the 10-second grace period.
+- **137** = 128 + 9 (**SIGKILL**): something killed it outright. That's the kernel **OOM killer** (\`docker inspect\` shows \`"OOMKilled": true\`), or \`docker kill\`, or \`docker stop\` after the 10-second grace period ran out.
 - **139** = 128 + 11 (SIGSEGV): the program crashed.
-- **143** = 128 + 15 (SIGTERM): stopped by \`docker stop\` and the process died from the signal.
+- **143** = 128 + 15 (SIGTERM): it was stopped by \`docker stop\` and the process died from the signal.
 
-**Restart policies**: \`no\` (default), \`on-failure[:N]\` (non-zero exit, at most N times), \`always\` (also after daemon restart), \`unless-stopped\` (like always, but not if you stopped it manually). Restarts use an increasing delay (doubling from 100 ms, capped at one minute), so a failing container shows \`Restarting (1) 14 seconds ago\`: a **restart loop**. The policy hides crashes; it does not fix them.
+What happens after an exit depends on the **Restart policies**. There are four: \`no\` (the default), \`on-failure[:N]\` (restart on a non-zero exit, at most N times), \`always\` (also after a daemon restart) and \`unless-stopped\` (like always, but not if you stopped it manually).
+
+Restarts use an increasing delay, which doubles from 100 ms and is capped at one minute. So a container that keeps failing shows something like \`Restarting (1) 14 seconds ago\`. That's a **restart loop**. Keep in mind that the policy hides crashes. It doesn't fix them.
 
 :::practice
-Q: A container shows \`Exited (143)\`. What happened?
+Q: A container shows \`Exited (143)\`. What happened to it?
 A: 143 = 128 + 15 (**SIGTERM**): it was stopped with \`docker stop\` and the process ended on that signal. Normal, not a crash.
 Q: You changed the published port of \`api\` in compose.yaml from 8080 to 8081 and ran \`docker compose restart api\`. Which port is it published on now?
 A: Still **8080**. restart reuses the same container, whose ports were fixed at creation. Run \`docker compose up -d\` to recreate it with the new port.
 :::
 
 ### 3. Images, layers and storage
-An image is an ordered list of read-only layers (one per Dockerfile instruction that changes files). overlay2 mounts them as **lowerdirs** with the container's **upperdir** on top. Writing to a file copies it up into the writable layer, which is **deleted when the container is removed or recreated**. Anything that must survive goes into a **volume** or bind mount.
-- **Named volume** (\`dbdata:/var/lib/postgresql/data\`): stored in \`/var/lib/docker/volumes/<name>/_data\`; when empty, Docker copies the image's content and ownership into it at first use. Survives \`docker compose down\` (but not \`down -v\`).
-- **Bind mount** (\`/srv/inventory/uploads:/app/uploads\`): the host directory as is, with host ownership. The container process's UID (e.g. 999 for postgres, 1000 for many apps, 0 by default) must be allowed to write it: UIDs are **numbers**, shared between host and container unless user-namespace remapping or rootless mode is used.
-- **SELinux** (RHEL/Fedora, enforcing): container processes run as \`container_t\` and may only access files labelled \`container_file_t\`. Mount with \`:z\` (relabel, shareable) or \`:Z\` (relabel, private to this container); never on \`/home\`, \`/etc\` or \`/var\`.
-- **Read-only**: \`:ro\` on a mount, or \`--read-only\` for the whole root filesystem.
+An image is an ordered list of read-only layers, one for each Dockerfile instruction that changes files. overlay2 mounts them as **lowerdirs** and puts the container's **upperdir** on top. When the container writes to a file, the file is first copied up into the writable layer. And that writable layer is **deleted when the container is removed or recreated**. So anything that must survive has to go into a **volume** or a bind mount.
+- **Named volume** (\`dbdata:/var/lib/postgresql/data\`): Docker stores it in \`/var/lib/docker/volumes/<name>/_data\`. When the volume is empty, Docker copies the image's content and ownership into it at first use. It survives \`docker compose down\` (but not \`down -v\`).
+- **Bind mount** (\`/srv/inventory/uploads:/app/uploads\`): this is the host directory as is, with its host ownership. The container process's UID (e.g. 999 for postgres, 1000 for many apps, 0 by default) must be allowed to write it. Why the host's ownership? Because UIDs are **numbers**, and they're shared between host and container unless user-namespace remapping or rootless mode is used.
+- **SELinux** (RHEL/Fedora, enforcing): container processes run as \`container_t\` and may only access files labelled \`container_file_t\`. To get that label, mount with \`:z\` (relabel, shareable) or \`:Z\` (relabel, private to this container). Never do this on \`/home\`, \`/etc\` or \`/var\`.
+- **Read-only**: put \`:ro\` on a mount, or use \`--read-only\` for the whole root filesystem.
 
 :::practice
-Q: An app writes uploaded files to /app/uploads inside the container, with no volume. What happens to them after \`docker compose up -d\` recreates the container?
+Q: An app writes uploaded files to /app/uploads inside the container, and there's no volume. What happens to them after \`docker compose up -d\` recreates the container?
 A: They are **gone**: they lived in the container's writable layer, which is deleted when the container is removed or recreated. Use a volume or bind mount.
-Q: A bind mount \`/srv/data:/data\` gives "Permission denied" for a container process running as UID 1000. \`/srv/data\` is owned by root, mode 755. What is the fix?
+Q: A bind mount \`/srv/data:/data\` gives "Permission denied" for a container process running as UID 1000. \`/srv/data\` is owned by root, mode 755. What's the fix?
 A: Give UID **1000** write access on the host (for example \`chown 1000 /srv/data\`). UIDs are numbers shared between host and container, so the host directory's ownership is what counts.
 :::
 
 ### 4. Networking
-- **Default bridge** (\`docker0\`, 172.17.0.0/16): what \`docker run\` uses without \`--network\`. Containers get an IP and outbound NAT, but **no name resolution between containers**; \`/etc/resolv.conf\` is a filtered copy of the host's.
-- **User-defined bridge** (\`docker network create\`, and every Compose project's \`<project>_default\`): Linux bridge \`br-<id>\`, its own subnet (172.18.0.0/16, ...), and an **embedded DNS server at 127.0.0.11** that resolves container and service names (\`db\`) and forwards other queries to the host's upstream servers.
-- **host**: no network namespace; the app binds directly on the host's interfaces (no \`-p\` needed or possible). **none**: loopback only. **macvlan**: the container gets its own MAC/IP on the physical LAN (the host itself cannot talk to it over that interface by default).
-- Each container is attached by a **veth pair**: one end is \`eth0\` inside the container, the other (\`vethXXXX\`) is a port of the bridge on the host (\`ip -br link\`, \`bridge link\`).
-- Docker enables \`net.ipv4.ip_forward\` and sets the iptables FORWARD policy to **DROP**, which affects a host that also routes other traffic.
-- Address conflicts: if 172.17.0.0/16 or Docker's pools (172.17–172.31, 192.168.x) overlap a real corporate or VPN network, the host routes those destinations into a bridge. Set \`bip\` and \`default-address-pools\` in daemon.json.
+- **Default bridge** (\`docker0\`, 172.17.0.0/16): this is what \`docker run\` uses when you don't give \`--network\`. Containers get an IP and outbound NAT, but there is **no name resolution between containers**. Their \`/etc/resolv.conf\` is a filtered copy of the host's.
+- **User-defined bridge** (\`docker network create\`, and every Compose project's \`<project>_default\`): you get a Linux bridge \`br-<id>\` with its own subnet (172.18.0.0/16, ...). The part that matters most is an **embedded DNS server at 127.0.0.11**. It resolves container and service names (\`db\`) and forwards other queries to the host's upstream servers.
+- **host**: the container has no network namespace, so the app binds directly on the host's interfaces (\`-p\` is neither needed nor possible). **none**: loopback only. **macvlan**: the container gets its own MAC/IP on the physical LAN (by default the host itself can't talk to it over that interface).
+- How is a container plugged into a bridge? By a **veth pair**. One end is \`eth0\` inside the container, and the other end (\`vethXXXX\`) is a port of the bridge on the host. You can see it with \`ip -br link\` and \`bridge link\`.
+- Docker enables \`net.ipv4.ip_forward\` and sets the iptables FORWARD policy to **DROP**. That affects a host that also routes other traffic.
+- Watch for address conflicts. If 172.17.0.0/16 or Docker's pools (172.17–172.31, 192.168.x) overlap a real corporate or VPN network, the host routes those destinations into a bridge instead of out to the real network. To avoid that, set \`bip\` and \`default-address-pools\` in daemon.json.
 
 :::practice
-Q: Two containers started with plain \`docker run\` (no --network) cannot reach each other by name. Which network do you put them on instead?
+Q: Two containers started with plain \`docker run\` (no --network) can't reach each other by name. Which network do you put them on instead?
 A: A **user-defined bridge** (\`docker network create appnet\`, then \`--network appnet\`). It has the embedded DNS at 127.0.0.11 that resolves container names.
-Q: After installing Docker, the host can no longer reach a corporate network 172.18.0.0/16. Why?
+Q: After you install Docker, the host can no longer reach a corporate network 172.18.0.0/16. Why?
 A: Docker created a bridge in **172.18.0.0/16** for a network, so the host now routes that range into the bridge. Set \`default-address-pools\` (and \`bip\`) in daemon.json to ranges that do not overlap.
 :::
 
 ### 5. Port publishing and the firewall
-\`-p 8080:8000\` (\`ports: ["8080:8000"]\`, host:container) creates:
+When you write \`-p 8080:8000\` (\`ports: ["8080:8000"]\`, host:container), Docker creates three things:
 - a **DNAT** rule in the nat table's **DOCKER** chain (reached from PREROUTING and OUTPUT): \`tcp dpt:8080 to:172.18.0.3:8000\`;
-- accept rules in the filter table's FORWARD path, after the **DOCKER-USER** chain, which Docker creates empty for **your** rules;
-- a **docker-proxy** process listening on 0.0.0.0:8080 and [::]:8080 (for connections from the host itself and hairpin traffic).
+- accept rules in the filter table's FORWARD path, placed after the **DOCKER-USER** chain, which Docker creates empty so that **your** rules have somewhere to go;
+- a **docker-proxy** process listening on 0.0.0.0:8080 and [::]:8080 (it handles connections from the host itself and hairpin traffic).
 
-Because DNATed traffic is **forwarded**, not delivered to the host, it never passes the INPUT chain where **ufw** and many hand-written rules live: **published ports bypass ufw** (and firewalld's zone rules). To restrict: publish to a specific address (\`127.0.0.1:8080:8000\` for a local reverse proxy, \`10.0.20.40:8080:8000\` for one interface), or add rules in DOCKER-USER (matching the original port with \`-m conntrack --ctorigdstport 8080\`, because by then the destination port is already 8000).
+Now think about what that DNAT rule means for the firewall. DNATed traffic is **forwarded**, not delivered to the host. So it never passes the INPUT chain, and that's where **ufw** and many hand-written rules live. The result: **published ports bypass ufw** (and firewalld's zone rules).
 
-The application must listen on **0.0.0.0 inside the container**. If it listens on 127.0.0.1, it works with \`docker exec ... curl localhost\` and its HEALTHCHECK passes, but published traffic arriving on the container's eth0 is refused.
+How do you restrict a published port, then? You have two options. You can publish to a specific address (\`127.0.0.1:8080:8000\` for a local reverse proxy, \`10.0.20.40:8080:8000\` for one interface). Or you can add rules in DOCKER-USER. There you match the original port with \`-m conntrack --ctorigdstport 8080\`, because by the time the packet reaches that chain the destination port is already 8000.
+
+One more condition: the application must listen on **0.0.0.0 inside the container**. If it listens on 127.0.0.1, it works with \`docker exec ... curl localhost\` and its HEALTHCHECK passes, but published traffic arrives on the container's eth0 and is refused.
 
 :::practice
-Q: A container is published with \`-p 5000:80\`. A ufw rule denies port 5000. Is the container reachable from the network?
+Q: A container is published with \`-p 5000:80\`. A ufw rule denies port 5000. Can you still reach the container from the network?
 A: **Yes.** Published ports are DNATed and **forwarded**, so they never pass the INPUT chain that ufw filters. Restrict with DOCKER-USER rules or publish on a specific address.
 Q: How do you publish port 8080 so that only a reverse proxy on the same host can reach it?
 A: Bind it to loopback: \`-p 127.0.0.1:8080:8000\` (or \`"127.0.0.1:8080:8000"\` in compose).
 :::
 
 ### 6. DNS inside containers
-- Default bridge: Docker copies the host's \`/etc/resolv.conf\`, removing loopback nameservers (they are not reachable from the container's namespace). On Ubuntu with **systemd-resolved** (\`nameserver 127.0.0.53\`), Docker reads the real upstream servers from \`/run/systemd/resolve/resolv.conf\` instead. If no usable server remains, Docker falls back to **8.8.8.8 and 8.8.4.4**, which cannot resolve internal names such as \`registry.corp.lab\` and may be blocked by the corporate firewall.
-- User-defined networks: \`nameserver 127.0.0.11\`; the embedded server answers container names and forwards the rest to the upstream servers determined the same way.
-- Fix: \`"dns": ["10.0.10.53"]\` in daemon.json (restart docker, recreate containers) or \`dns:\` per service.
+- Default bridge: Docker copies the host's \`/etc/resolv.conf\` and removes loopback nameservers, because they aren't reachable from the container's namespace. On Ubuntu with **systemd-resolved** (\`nameserver 127.0.0.53\`), Docker reads the real upstream servers from \`/run/systemd/resolve/resolv.conf\` instead. And if no usable server remains? Then Docker falls back to **8.8.8.8 and 8.8.4.4**. Those can't resolve internal names such as \`registry.corp.lab\`, and the corporate firewall may block them.
+- User-defined networks: here you'll see \`nameserver 127.0.0.11\`. The embedded server answers container names itself and forwards the rest to the upstream servers, which are determined the same way as above.
+- Fix: set \`"dns": ["10.0.10.53"]\` in daemon.json (then restart docker and recreate the containers), or set \`dns:\` per service.
 
 :::practice
 Q: On an Ubuntu host using systemd-resolved, the host's resolv.conf says \`nameserver 127.0.0.53\`. Does Docker copy that into containers on the default bridge?
 A: **No.** 127.0.0.53 is unreachable from the container's namespace, so Docker reads the real upstream servers from \`/run/systemd/resolve/resolv.conf\` instead.
-Q: Which address appears as nameserver inside a container on a Compose project's network?
+Q: Which address shows up as the nameserver inside a container on a Compose project's network?
 A: \`127.0.0.11\`, Docker's embedded DNS server.
 :::
 
 ### 7. Resource limits
-\`--memory 512m\` / \`mem_limit\` sets the cgroup memory limit; exceeding it triggers the kernel OOM killer inside that cgroup: exit 137, \`OOMKilled: true\`, and a kernel log line (\`journalctl -k | grep -i oom\`). \`--cpus 1.5\` throttles CPU (slow, not killed). Without limits, one container can exhaust the whole host's memory and the host OOM killer picks a victim, possibly dockerd or a database.
+\`--memory 512m\` / \`mem_limit\` sets the cgroup memory limit. If the container goes over it, the kernel OOM killer acts inside that cgroup. You'll see exit 137, \`OOMKilled: true\`, and a kernel log line (\`journalctl -k | grep -i oom\`).
+
+CPU works differently. \`--cpus 1.5\` throttles the CPU, so the container gets slow, but it isn't killed.
+
+And what if you set no limits at all? Then one container can exhaust the whole host's memory. The host OOM killer picks a victim, and that victim might be dockerd or a database.
 
 :::practice
 Q: A container limited with \`--cpus 0.5\` is slow under load. Will it be killed?
 A: **No.** A CPU limit only **throttles** the container. Only a memory limit leads to the OOM killer.
-Q: Why is running containers with no memory limit risky for the whole host?
+Q: Why is it risky for the whole host to run containers with no memory limit?
 A: One container can use all the host's memory; the **host's** OOM killer then picks a victim, which may be dockerd or a database in another container.
 :::
 
 ### 8. Logs
-With the default **json-file** driver, stdout/stderr go to \`/var/lib/docker/containers/<id>/<id>-json.log\` and \`docker logs\` reads them back (\`--tail\`, \`--since\`, \`-f\`, \`-t\`). There is **no rotation by default**: set \`"log-opts": {"max-size": "10m", "max-file": "3"}\` in daemon.json (applies to new containers) or use the \`local\` driver. The logs are deleted with the container, so recreate destroys them. Applications that log to files inside the container instead of stdout are invisible to \`docker logs\`.
+With the default **json-file** driver, a container's stdout/stderr go to \`/var/lib/docker/containers/<id>/<id>-json.log\`, and \`docker logs\` reads them back (\`--tail\`, \`--since\`, \`-f\`, \`-t\`).
+
+There is **no rotation by default**, so the file keeps growing. To limit it, set \`"log-opts": {"max-size": "10m", "max-file": "3"}\` in daemon.json (this applies to new containers) or use the \`local\` driver.
+
+Two more things to know. The logs are deleted with the container, so a recreate destroys them. And if an application logs to files inside the container instead of stdout, \`docker logs\` can't see any of it.
 
 :::practice
 Q: A container's log fills the disk. Where does the json-file driver store it, and how do you limit it?
@@ -444,12 +460,12 @@ A: The logs are **deleted with the container**; after recreating it, the evidenc
   ],
 
   configIntro: `
-Docker configuration lives at three levels, and each level takes effect at a different moment:
-- **Daemon** (\`/etc/docker/daemon.json\`, systemd drop-ins): read when dockerd starts; a few keys on reload. Defaults such as log rotation and DNS apply only to containers **created** afterwards.
-- **Container / service** (\`docker run\` options or \`compose.yaml\` + \`.env\`): fixed when the container is **created**. Changing compose.yaml does nothing until \`docker compose up -d\` recreates the container.
-- **Image** (Dockerfile: ENTRYPOINT, CMD, USER, EXPOSE, HEALTHCHECK): defaults that compose.yaml can override. \`EXPOSE\` is documentation only; it does not publish anything.
+Docker configuration lives at three levels. What makes this tricky is that each level takes effect at a different moment:
+- **Daemon** (\`/etc/docker/daemon.json\`, systemd drop-ins): this is read when dockerd starts, and a few keys are also picked up on reload. Defaults such as log rotation and DNS apply only to containers **created** afterwards.
+- **Container / service** (\`docker run\` options or \`compose.yaml\` + \`.env\`): these are fixed when the container is **created**. So changing compose.yaml does nothing until \`docker compose up -d\` recreates the container.
+- **Image** (Dockerfile: ENTRYPOINT, CMD, USER, EXPOSE, HEALTHCHECK): these are defaults, and compose.yaml can override them. Note that \`EXPOSE\` is documentation only. It doesn't publish anything.
 
-Always check what is really in effect: \`docker compose config\` for the project, \`docker inspect\` for a running container, \`docker info\` for the daemon.
+With three levels, it's easy to be wrong about which value won. So always check what is really in effect: \`docker compose config\` for the project, \`docker inspect\` for a running container, \`docker info\` for the daemon.
 `,
 
   configFiles: [
@@ -500,11 +516,11 @@ Always check what is really in effect: \`docker compose config\` for the project
 
   operateIntro: `
 ### Before you restart or recreate
-- Before recreating a broken container, save its evidence: \`docker logs web > web-$(date +%F-%H%M).log\` and \`docker inspect web > web-inspect.json\`.
-- Never "clean up" with \`docker system prune -a --volumes\` or \`docker compose down -v\` on a server without knowing which volumes hold data.
+- Before you recreate a broken container, save its evidence, because the recreate will delete it: \`docker logs web > web-$(date +%F-%H%M).log\` and \`docker inspect web > web-inspect.json\`.
+- Never "clean up" with \`docker system prune -a --volumes\` or \`docker compose down -v\` on a server unless you know which volumes hold data.
 
 :::practice
-Q: Why save \`docker logs\` and \`docker inspect\` output before recreating a crashing container?
+Q: Why do you save the output of \`docker logs\` and \`docker inspect\` before recreating a crashing container?
 A: Recreating **deletes** the old container with its logs and runtime details, which are your evidence of why it failed.
 Q: A teammate wants to free disk space with \`docker compose down -v\` on a database host. What do you check first?
 A: Which **volumes** the project uses: \`-v\` deletes the named volumes, and with them the database files.
@@ -513,30 +529,30 @@ A: Which **volumes** the project uses: \`-v\` deletes the named volumes, and wit
 `,
   troubleshootingIntro: `
 ### Work layer by layer, and stop at the first check that fails
-"The container is broken" can mean many things. The checks below go from the Docker daemon itself, through the container and the program inside it, out to the network path and the host's resources. Each layer depends on the ones before it.
+"The container is broken" can mean many things, so we need an order to check them in. The checks below start at the Docker daemon itself, go through the container and the program inside it, and then move out to the network path and the host's resources. Each layer depends on the ones before it, which is why you stop at the first one that fails.
 
-1. **The daemon.** \`systemctl status docker\` and \`journalctl -u docker\` show whether dockerd runs and why it may have failed. If \`docker ps\` does not work at all, nothing else can be checked.
-2. **The container's state.** \`docker ps -a\` lists containers, including stopped ones. \`docker inspect\` shows the details: Status, ExitCode, OOMKilled (killed for using too much memory), RestartCount and Health.
-3. **What the program said.** \`docker logs --tail 50\` shows the program's own output. The first error after it started is usually the cause.
+1. **The daemon.** \`systemctl status docker\` and \`journalctl -u docker\` show you whether dockerd is running and, if it isn't, why it may have failed. If \`docker ps\` doesn't work at all, you can't check anything else.
+2. **The container's state.** \`docker ps -a\` lists the containers, including the stopped ones. \`docker inspect\` gives you the details: Status, ExitCode, OOMKilled (killed for using too much memory), RestartCount and Health.
+3. **What the program said.** \`docker logs --tail 50\` shows you the program's own output. The first error after it started is usually the cause.
 4. **The configuration.** \`docker compose config\` prints the fully resolved compose file, and \`docker inspect\` shows what is actually running (Env, Cmd, PortBindings, Mounts). Compare what you think you deployed with what really runs.
-5. **Inside the container.** \`docker exec <c> ss -tlnp\` (is the program listening, and on which address?), \`curl localhost:<port>\`, \`getent hosts db\` (can it resolve its dependencies?), \`cat /etc/resolv.conf\`, \`id\` (which user does it run as?).
-6. **The path from the host.** \`docker port\` and \`ss -tlnp\` show the published ports; \`iptables -t nat -L DOCKER -n\` and \`iptables -L DOCKER-USER -n -v\` show Docker's NAT and filter rules. Then test with curl from the host and from another machine.
-7. **Resources.** \`docker stats\` (CPU and memory), \`docker system df\` and \`df -h\` (disk), \`journalctl -k | grep -i oom\` (the kernel killing processes for lack of memory). \`docker events\` gives a timeline of die, oom and health_status events.
+5. **Inside the container.** Here you ask a few questions from the container's own point of view. \`docker exec <c> ss -tlnp\` (is the program listening, and on which address?), \`curl localhost:<port>\`, \`getent hosts db\` (can it resolve its dependencies?), \`cat /etc/resolv.conf\`, \`id\` (which user does it run as?).
+6. **The path from the host.** \`docker port\` and \`ss -tlnp\` show you the published ports. \`iptables -t nat -L DOCKER -n\` and \`iptables -L DOCKER-USER -n -v\` show Docker's NAT and filter rules. After that, test with curl from the host and then from another machine.
+7. **Resources.** \`docker stats\` (CPU and memory), \`docker system df\` and \`df -h\` (disk), \`journalctl -k | grep -i oom\` (the kernel killing processes for lack of memory). \`docker events\` gives you a timeline of die, oom and health_status events.
 
 :::practice
-Q: \`docker ps\` says "Cannot connect to the Docker daemon". Which layer failed, and which two commands come next?
+Q: \`docker ps\` says "Cannot connect to the Docker daemon". Which layer failed, and which two commands do you run next?
 A: The **daemon** itself. Next: \`systemctl status docker\` and \`journalctl -u docker\`.
 Q: A container is "Up", \`docker exec web curl -s localhost:8000\` works, but \`curl http://dock01:8080\` from another host times out. Which layers have you cleared, and which is left?
 A: The daemon, the container's state and the program are fine. What is left is the **path from the host**: the published port, Docker's NAT and DOCKER-USER rules, and firewalls on the way.
 :::
 
 ### Workaround versus fix
-Some changes make the symptom disappear but create a security problem: running the container with \`--network host\`, as root, with \`chmod 777\` on a volume, with \`--privileged\`, or switching off the host firewall. The real fix is the specific setting that was wrong: the listen address, the port mapping, the network, the user ID or SELinux label, or the missing environment variable.
+Some changes make the symptom disappear but leave you with a security problem. Examples: running the container with \`--network host\`, running it as root, putting \`chmod 777\` on a volume, using \`--privileged\`, or switching off the host firewall. None of those is the fix. The real fix is the specific setting that was wrong: the listen address, the port mapping, the network, the user ID or SELinux label, or the missing environment variable.
 
 :::practice
-Q: A container can only write its data after you \`chmod 777\` the volume directory. What is the real fix?
+Q: A container can only write its data after you \`chmod 777\` the volume directory. What's the real fix?
 A: Give the directory to the **user ID the container runs as** (for example \`chown 999:999\`) and keep restrictive modes; on SELinux hosts, use the right label (\`:z\`/\`:Z\`).
-Q: Running a container with \`--network host\` makes it reachable. Why is that a workaround?
+Q: Running a container with \`--network host\` makes it reachable. Why is that only a workaround?
 A: It hides the real problem (usually a listen address or a port mapping) and removes the container's network isolation.
 :::
 

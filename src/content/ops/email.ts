@@ -142,36 +142,36 @@ export const EMAIL_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Email (Postfix and Dovecot)',
   level: 'advanced',
-  summary: 'How a message travels: the MX record, the SMTP dialogue on ports 25 and 587, relay rules and logins, the queue, aliases and local delivery, and reading it back over IMAP. With Postfix\'s and Dovecot\'s logs, and the six classic ways it breaks.',
+  summary: 'Here you\'ll follow a message as it travels: the MX record, the SMTP dialogue on ports 25 and 587, relay rules and logins, the queue, aliases and local delivery, and then reading it back over IMAP. Along the way we\'ll read Postfix\'s and Dovecot\'s logs, and go through the six classic ways it breaks.',
   concepts: ['mail.smtp', 'mail.imap', 'tls.pki', 'dns.zone'],
   what: `
-Two kinds of server handle **email**:
-- a **mail transfer agent** (MTA, here **Postfix**) receives messages over **SMTP**, keeps them in a **queue** on disk, and delivers them into a local mailbox or onward to the next server;
+It takes two kinds of server to handle **email**:
+- a **mail transfer agent** (MTA, here **Postfix**) receives messages over **SMTP**, keeps them in a **queue** on disk, and then delivers them, either into a local mailbox or onward to the next server;
 - a **mail store** (here **Dovecot**) lets people read their mailbox over **IMAP**.
 
-The server that receives mail for a domain is published in DNS as an **MX record** ([DNS zones](#/lesson/transport/internals)). Everything is TCP ([ports and firewalls](#/lesson/transport/what)); certificates are covered in the [TLS lesson](#/lesson/tls/what).
+How does a sender know which server receives mail for a domain? That server is published in DNS as an **MX record** ([DNS zones](#/lesson/transport/internals)). Everything here runs over TCP ([ports and firewalls](#/lesson/transport/what)), and certificates are covered in the [TLS lesson](#/lesson/tls/what).
 
 ### The pieces
 - **MX record**: \`corp.lab. IN MX 10 mail01.corp.lab.\`
-- **Ports**: 25 (server to server), 587 (users send, after TLS and a login), 993 (users read, IMAP over TLS).
-- **Postfix**: main.cf (the settings), master.cf (the services on 25 and 587), the queue, /etc/aliases. Queued mail is retried, so a server that is down for an hour only delays mail. Aliases give one address to several people (sales@ → dana and alice).
-- **Dovecot**: IMAP, and the password check Postfix borrows for logins on 587. The mailbox stays on the server: every device sees the same folders.
-- **The mailbox**: ~/Maildir (one file per message) or /var/mail/USER (mbox, one file per user).
+- **Ports**: there are three to remember. 25 is server to server, 587 is where users send (after TLS and a login), and 993 is where users read (IMAP over TLS).
+- **Postfix**: main.cf (the settings), master.cf (the services on 25 and 587), the queue, and /etc/aliases. Queued mail is retried, so if a server is down for an hour, mail is only delayed. Aliases give one address to several people (sales@ → dana and alice).
+- **Dovecot**: it provides IMAP, and also the password check that Postfix borrows for logins on 587. The mailbox stays on the server, which is why every device sees the same folders.
+- **The mailbox**: it's either ~/Maildir (one file per message) or /var/mail/USER (mbox, one file per user).
 
-> Lab: **mail01** (10.0.20.25) is the corp.lab mail server. Postfix delivers into ~/Maildir/ and sends outside mail through the provider's relay, **ext01** (203.0.113.80), which also receives mail for example.net; Dovecot serves the Maildirs over IMAP. **ws01** sends with \`swaks\` and reads with \`curl imaps://\`. Simulated: main.cf and master.cf, the SMTP dialogue (STARTTLS, AUTH, relay and recipient checks), the queue (mailq, postqueue -f, postsuper -d), newaliases, Maildir and mbox delivery, relaying, deferred mail and bounces, mail.log, Dovecot (doveconf -n, IMAP over TLS), openssl s_client -starttls. Not simulated: DKIM/SPF/DMARC, spam filters, milters, virtual domains, quotas, POP3; Postfix applies configuration on reload only.
+> Lab: **mail01** (10.0.20.25) is the corp.lab mail server. Postfix delivers into ~/Maildir/ and sends outside mail through the provider's relay, **ext01** (203.0.113.80), which also receives mail for example.net. Dovecot serves the Maildirs over IMAP. **ws01** sends with \`swaks\` and reads with \`curl imaps://\`. Here's what the sandbox simulates: main.cf and master.cf, the SMTP dialogue (STARTTLS, AUTH, relay and recipient checks), the queue (mailq, postqueue -f, postsuper -d), newaliases, Maildir and mbox delivery, relaying, deferred mail and bounces, mail.log, Dovecot (doveconf -n, IMAP over TLS), openssl s_client -starttls. And here's what it doesn't simulate: DKIM/SPF/DMARC, spam filters, milters, virtual domains, quotas, POP3. One more difference: Postfix applies configuration on reload only.
 
 :::practice
 Q: Which DNS record tells other servers where to deliver mail for corp.lab?
-A: The **MX record** of corp.lab (here: 10 mail01.corp.lab.).
+A: The **MX record** of corp.lab (here it's 10 mail01.corp.lab.).
 Q: Which port does a mail client use to send, and which to read over TLS?
-A: **587** (submission, with STARTTLS and a login) to send, **993** (IMAPS) to read.
+A: It sends on **587** (submission, with STARTTLS and a login) and reads on **993** (IMAPS).
 :::
 
 `,
 
   internals: `
 ### 1. The SMTP dialogue
-SMTP is a conversation of text commands, each answered with a three-digit code: 2xx done, 3xx go on, **4xx try again later**, **5xx refused for good**.
+SMTP is a conversation made of text commands. The server answers each one with a three-digit code, and the first digit tells you the outcome: 2xx done, 3xx go on, **4xx try again later**, **5xx refused for good**. Here's a complete exchange:
 \`\`\`
 <-  220 mail01.corp.lab ESMTP Postfix (Debian/GNU)
  -> EHLO ws01.corp.lab
@@ -185,83 +185,93 @@ SMTP is a conversation of text commands, each answered with a three-digit code: 
  -> (headers, empty line, body, then a line with a single dot)
 <-  250 2.0.0 Ok: queued as 3F2A81C0D4
 \`\`\`
-The **envelope** (MAIL FROM, RCPT TO) decides delivery; the From: and To: **headers** inside DATA are only what the reader sees. \`swaks\` prints exactly this dialogue, so the line where it stops is the step that failed.
+Notice that addresses appear in two places. The **envelope** (MAIL FROM, RCPT TO) is what decides delivery. The From: and To: **headers** inside DATA are only what the reader sees.
+
+This is also why \`swaks\` is so useful. It prints exactly this dialogue, so the line where it stops is the step that failed.
 
 :::practice
 Q: A server answers a recipient with a 4xx code. What will a sending server do?
-A: Keep the message and **retry later**: 4xx is a temporary failure. 5xx would make it give up and bounce.
+A: It keeps the message and **retries later**, because 4xx is a temporary failure. A 5xx would make it give up and bounce.
 Q: Which part decides where a message is delivered: the To: header or RCPT TO?
 A: **RCPT TO** (the envelope). The headers are only displayed.
 :::
 
 ### 2. Who may send what: relaying
-A server that forwarded anyone's mail to anywhere would be an **open relay**, abused by spammers within hours. Postfix accepts a recipient only if:
-- the domain is its own (**mydestination**: then it is local delivery), or
+Imagine a server that forwarded anyone's mail to anywhere. That's called an **open relay**, and spammers would be abusing it within hours. So Postfix accepts a recipient only if one of these is true:
+- the domain is its own (**mydestination**: in that case it's local delivery), or
 - the client is trusted (**mynetworks**) or **logged in** (permit_sasl_authenticated).
 
-Everything else gets **454 4.7.1 Relay access denied**. That is why mail clients send through **587**: master.cf turns on TLS, login and \`smtpd_relay_restrictions = permit_sasl_authenticated,reject\` for that service only. Port 25 stays open to the world, but only for mail *to* corp.lab.
+Everything else gets **454 4.7.1 Relay access denied**.
+
+That is why mail clients send through **587**. For that service only, master.cf turns on TLS, login and \`smtpd_relay_restrictions = permit_sasl_authenticated,reject\`. Port 25 stays open to the world, but only for mail *to* corp.lab.
 
 :::practice
 Q: From ws01, \`swaks --to x@example.org --server mail01\` (port 25, no login) gets 454 Relay access denied. Is mail01 broken?
-A: **No.** example.org is not mail01's own domain and ws01 is neither in mynetworks nor logged in: refusing to relay is correct. Send through 587 with a login.
+A: **No.** example.org isn't mail01's own domain, and ws01 is neither in mynetworks nor logged in, so refusing to relay is correct. Send through 587 with a login instead.
 Q: Why is mynetworks = 0.0.0.0/0 dangerous?
-A: It trusts **every** address on the Internet to relay: mail01 becomes an **open relay**.
+A: Because it trusts **every** address on the Internet to relay, which turns mail01 into an **open relay**.
 :::
 
 ### 3. Logging in: STARTTLS and SMTP AUTH
-On 587, the client first sends **STARTTLS** and repeats the handshake inside TLS; only then does Postfix offer **AUTH** (\`smtpd_tls_auth_only = yes\`). Postfix does not check passwords itself: it asks **Dovecot** over the UNIX socket \`/var/spool/postfix/private/auth\` (smtpd_sasl_type = dovecot, smtpd_sasl_path = private/auth). Dovecot creates that socket only if its \`service auth\` has a matching \`unix_listener\`. Two things break this in practice:
-- the certificate and key in main.cf do not belong together: Postfix disables TLS and **stops offering STARTTLS** ("cannot get RSA private key ... key values mismatch");
-- the socket is missing: smtpd logs "SASL: Connect to private/auth failed" and **exits**, so the client loses the connection right after STARTTLS.
+On 587, the client first sends **STARTTLS** and then repeats the handshake inside TLS. Only after that does Postfix offer **AUTH** (\`smtpd_tls_auth_only = yes\`), so the password never travels in the clear.
+
+Postfix doesn't check passwords itself. It asks **Dovecot** over the UNIX socket \`/var/spool/postfix/private/auth\` (smtpd_sasl_type = dovecot, smtpd_sasl_path = private/auth). Dovecot only creates that socket if its \`service auth\` has a matching \`unix_listener\`.
+
+In practice, two things break this:
+- The certificate and key in main.cf don't belong together. Postfix then disables TLS and **stops offering STARTTLS** ("cannot get RSA private key ... key values mismatch").
+- The socket is missing. smtpd logs "SASL: Connect to private/auth failed" and **exits**, so the client loses the connection right after STARTTLS.
 
 :::practice
 Q: swaks on port 587 shows "TLS started", then "Remote host closed connection unexpectedly" after EHLO. Which component should you look at?
-A: The **SASL** link to Dovecot: smtpd starts SASL right after TLS, and dies when it cannot connect to private/auth.
+A: Look at the **SASL** link to Dovecot. smtpd starts SASL right after TLS, and it dies when it can't connect to private/auth.
 Q: Where does Postfix check the password of a user who sends on 587 in this lab?
-A: It asks **Dovecot's auth service** through the socket /var/spool/postfix/private/auth; Dovecot checks it with PAM.
+A: It asks **Dovecot's auth service** through the socket /var/spool/postfix/private/auth, and Dovecot checks the password with PAM.
 :::
 
 ### 4. The queue and delivery
-After 250 the message is on disk. **qmgr** then hands each recipient to a delivery agent:
-- **local** for mydestination addresses: first **aliases** (from /etc/aliases.db, rebuilt with \`newaliases\`), then the account's mailbox: \`home_mailbox = Maildir/\` writes ~/Maildir/new/ (one file per message); without it, mail goes to the mbox file /var/mail/USER;
-- **smtp** for other domains: to the **relayhost** if set (\`[203.0.113.80]\`: brackets mean no MX lookup), else to the recipient domain's MX.
+Once the server has answered 250, the message is on disk. From there, **qmgr** hands each recipient to a delivery agent. Which one depends on the address:
+- **local** handles mydestination addresses. It looks at **aliases** first (from /etc/aliases.db, which you rebuild with \`newaliases\`), and then at the account's mailbox. With \`home_mailbox = Maildir/\` it writes to ~/Maildir/new/ (one file per message). Without that setting, mail goes to the mbox file /var/mail/USER.
+- **smtp** handles other domains. It sends to the **relayhost** if one is set (\`[203.0.113.80]\`: the brackets mean no MX lookup), and otherwise to the recipient domain's MX.
 
-Each step is a line in /var/log/mail.log with the **queue ID**:
+Each step leaves a line in /var/log/mail.log, and each line carries the **queue ID**:
 \`\`\`
 postfix/local[812]: 3F2A81C0D4: to=<dana@corp.lab>, orig_to=<sales@corp.lab>, relay=local, ..., status=sent (delivered to maildir)
 postfix/smtp[815]: 4B9C02D11E: to=<partner@example.net>, relay=none, ..., status=deferred (Host or domain name not found. ...)
 \`\`\`
-**deferred** mail stays in the queue (\`mailq\` shows the reason) and is retried for up to 5 days; \`postqueue -f\` retries now. **bounced** mail is returned to the sender.
+Look at the status at the end of each line. **deferred** mail stays in the queue (\`mailq\` shows the reason) and is retried for up to 5 days. If you don't want to wait, \`postqueue -f\` retries now. **bounced** mail is returned to the sender.
 
 :::practice
 Q: You added "sales: dana, alice" to /etc/aliases. What else must you run before Postfix knows the alias?
-A: \`newaliases\`: Postfix reads the compiled /etc/aliases.db, not the text file.
+A: Run \`newaliases\`. Postfix reads the compiled /etc/aliases.db, not the text file.
 Q: mail.log says status=deferred for a message to example.net. Where is the message now, and how do you retry it after fixing the cause?
-A: In the **queue** (mailq lists it with the reason). \`postqueue -f\` retries it now.
+A: It's in the **queue** (mailq lists it with the reason). \`postqueue -f\` retries it now.
 :::
 
 ### 5. Reading: IMAP and the mailbox
-Dovecot does not receive mail; it **reads** the mailbox Postfix wrote. \`mail_location = maildir:~/Maildir\` must match Postfix's \`home_mailbox = Maildir/\`. If they disagree, Postfix reports "delivered" and the user sees nothing new: the classic "lost mail" that is not lost at all.
+Dovecot doesn't receive mail. It **reads** the mailbox that Postfix wrote. For that to work, \`mail_location = maildir:~/Maildir\` must match Postfix's \`home_mailbox = Maildir/\`.
 
-IMAP logins: on port 993 TLS starts at once; on 143 the client must send STARTTLS first, because \`disable_plaintext_auth = yes\` refuses passwords over an unencrypted connection (the server announces LOGINDISABLED). curl then fails with "(67) Login denied" unless you use imaps:// or --ssl-reqd.
+What if the two disagree? Postfix reports "delivered" and the user sees nothing new. This is the classic "lost mail" that isn't lost at all.
+
+Now the IMAP logins. On port 993, TLS starts at once. On 143 the client must send STARTTLS first, because \`disable_plaintext_auth = yes\` refuses passwords over an unencrypted connection (the server announces LOGINDISABLED). That's why curl fails with "(67) Login denied" unless you use imaps:// or --ssl-reqd.
 
 :::practice
 Q: mail.log says "status=sent (delivered to mailbox)" for dana, but her IMAP client shows nothing new. Dovecot uses mail_location = maildir:~/Maildir. Where did the mail go?
-A: To the **mbox file /var/mail/dana**: "delivered to mailbox" means mbox. Postfix lacks home_mailbox = Maildir/.
+A: It went to the **mbox file /var/mail/dana**: "delivered to mailbox" means mbox. Postfix is missing home_mailbox = Maildir/.
 Q: Why does \`curl imap://mail01.corp.lab/ -u dana:PW\` fail with Login denied while imaps:// works?
-A: Dovecot refuses passwords without TLS (\`disable_plaintext_auth = yes\`, LOGINDISABLED). Use imaps:// (993) or --ssl-reqd (STARTTLS).
+A: Dovecot refuses passwords without TLS (\`disable_plaintext_auth = yes\`, LOGINDISABLED). You have to use imaps:// (993) or --ssl-reqd (STARTTLS).
 :::
 
 ### 6. Security
-- Never an open relay: keep mynetworks to localhost, relay only for logged-in users.
-- Passwords only over TLS (587 with smtpd_tls_security_level = encrypt, IMAP with disable_plaintext_auth).
-- Restrict the auth socket to postfix (mode 0660), not the package's 0666.
-- On the Internet, publish **SPF**, sign with **DKIM** and set a **DMARC** policy so others can tell your mail from forgeries (not simulated).
+- Never run an open relay: keep mynetworks to localhost, and relay only for logged-in users.
+- Accept passwords only over TLS (587 with smtpd_tls_security_level = encrypt, IMAP with disable_plaintext_auth).
+- Restrict the auth socket to postfix (mode 0660). Don't leave it at the package's 0666.
+- On the Internet, publish **SPF**, sign with **DKIM** and set a **DMARC** policy. Together they let other servers tell your mail from forgeries (not simulated).
 
 :::practice
 Q: Which two SMTP settings keep a server from being an open relay?
-A: **mynetworks** limited to trusted addresses (here only localhost) and **smtpd_relay_restrictions** that relay only for permit_mynetworks / permit_sasl_authenticated and defer or reject the rest.
+A: The first is **mynetworks**, limited to trusted addresses (here only localhost). The second is **smtpd_relay_restrictions** that relay only for permit_mynetworks / permit_sasl_authenticated and defer or reject the rest.
 Q: Name the three DNS-published mechanisms that help receivers detect forged mail from your domain.
-A: **SPF**, **DKIM** and **DMARC**.
+A: They are **SPF**, **DKIM** and **DMARC**.
 :::
 
 `,
@@ -302,19 +312,25 @@ A: **SPF**, **DKIM** and **DMARC**.
   ],
 
   configIntro: `
-Configuration is split between the two servers:
-- **Postfix**: /etc/postfix/main.cf (parameters; \`postconf -n\` shows what you changed), /etc/postfix/master.cf (services and their -o overrides), /etc/aliases (+ \`newaliases\`).
-- **Dovecot**: /etc/dovecot/dovecot.conf includes conf.d/*.conf; \`doveconf -n\` prints the result.
-- **Both**: the certificate and key, and the mailbox location they must agree on.
+The configuration is split between the two servers, with one part they share:
+- **Postfix**: /etc/postfix/main.cf holds the parameters (\`postconf -n\` shows what you changed), /etc/postfix/master.cf holds the services and their -o overrides, and there's /etc/aliases (+ \`newaliases\`).
+- **Dovecot**: /etc/dovecot/dovecot.conf includes conf.d/*.conf, and \`doveconf -n\` prints the result.
+- **Both**: the certificate and key, and the mailbox location, which the two must agree on.
 
 ### Reading main.cf like Postfix does
-Values can refer to other parameters: \`mydestination = $myhostname, localhost\` is expanded when used (\`postconf -x mydestination\` shows the result). A parameter missing from main.cf has a built-in default (\`postconf -d NAME\`). master.cf **-o** options override main.cf for one service only, which is how submission requires TLS while port 25 does not.
+There are three things to know when you read main.cf.
+
+A value can refer to other parameters. Take \`mydestination = $myhostname, localhost\`: it's expanded when it's used, and \`postconf -x mydestination\` shows you the result.
+
+A parameter that's missing from main.cf still has a value, which is its built-in default (\`postconf -d NAME\`).
+
+And in master.cf, **-o** options override main.cf for one service only. That's how submission can require TLS while port 25 does not.
 
 :::practice
 Q: main.cf says smtpd_tls_security_level = may, but port 587 still refuses MAIL FROM before STARTTLS. Why?
-A: master.cf overrides it for the submission service: \`-o smtpd_tls_security_level=encrypt\`.
+A: Because master.cf overrides it for the submission service with \`-o smtpd_tls_security_level=encrypt\`.
 Q: Which command shows the value of mydestination with every $name replaced?
-A: \`postconf -x mydestination\`.
+A: That's \`postconf -x mydestination\`.
 :::
 
 `,
@@ -347,43 +363,47 @@ A: \`postconf -x mydestination\`.
 
   operateIntro: `
 ### Following one message
-Every line about a message in mail.log carries its **queue ID**: \`grep 3F2A81C0D4 /var/log/mail.log\` shows reception (smtpd), queuing (cleanup, qmgr), delivery (local or smtp, with status=) and removal. Rejected messages never get an ID: look for **NOQUEUE: reject** lines instead.
+Every line about a message in mail.log carries that message's **queue ID**. So if you run \`grep 3F2A81C0D4 /var/log/mail.log\`, you get its whole history: reception (smtpd), queuing (cleanup, qmgr), delivery (local or smtp, with status=) and removal.
+
+There's one exception. A rejected message never gets an ID, so for those you look for **NOQUEUE: reject** lines instead.
 
 :::practice
 Q: A user says their message was rejected and gives you the error text. Will grep for a queue ID find it?
-A: **No.** Rejected messages are refused before they are queued: search for "NOQUEUE: reject" and the address.
+A: **No.** Rejected messages are refused before they're queued. Search for "NOQUEUE: reject" and the address instead.
 Q: Which log line tells you that a message really reached the mailbox?
 A: The **local** delivery line with status=sent (delivered to maildir / mailbox) for that queue ID.
 :::
 
 ### Safe changes
-- \`postconf -e\` instead of hand edits, \`postfix check\`, then \`systemctl reload postfix\` (restart for inet_interfaces).
-- After /etc/aliases: \`newaliases\`. After Dovecot listeners: \`systemctl restart dovecot\`.
-- After any change: send with swaks and read back over IMAP.
-- Watch the queue: \`mailq | tail -1\` in monitoring catches a stuck relay before users do.
+- Use \`postconf -e\` instead of hand edits, run \`postfix check\`, then \`systemctl reload postfix\` (inet_interfaces needs a restart).
+- After you change /etc/aliases, run \`newaliases\`. After you change Dovecot listeners, run \`systemctl restart dovecot\`.
+- After any change, test the whole path: send with swaks and read the message back over IMAP.
+- Watch the queue. If you put \`mailq | tail -1\` in monitoring, it catches a stuck relay before users do.
 
 :::practice
 Q: You changed inet_interfaces and ran postfix reload, but ss still shows 127.0.0.1:25. What is missing?
-A: A **stop and start** (systemctl restart postfix): master only binds its sockets at start.
+A: A **stop and start** (systemctl restart postfix). master only binds its sockets at start.
 Q: After fixing a wrong relayhost, the old messages still sit in mailq. How do you send them now?
-A: \`postqueue -f\` (flush the queue).
+A: Run \`postqueue -f\` (it flushes the queue).
 :::
 
 `,
   troubleshootingIntro: `
 ### Find the step that fails
-1. **Connect.** \`swaks --server mail01.corp.lab:587 --quit-after banner\`. Refused: nothing listens there (\`ss -tlnp\`, inet_interfaces, service down). Timeout: firewall.
-2. **TLS.** No STARTTLS in the EHLO reply: Postfix could not load its certificate and key (mail.log says which).
-3. **Login.** Connection lost after STARTTLS: the SASL socket to Dovecot. 535: wrong password (\`doveadm auth test USER\`).
-4. **Recipient.** 550 User unknown: not an account and not in aliases.db (\`postfix check\`, \`newaliases\`). 454/554 Relay access denied: not logged in or not allowed to relay.
-5. **Delivery.** Accepted but not arrived: \`mailq\` (deferred, with the reason) and the delivery line in mail.log.
-6. **Reading.** Delivered but invisible: home_mailbox versus mail_location.
+A message passes six steps in order, so work through them until you find the one that fails.
+
+1. **Connect.** Run \`swaks --server mail01.corp.lab:587 --quit-after banner\`. If it's refused, nothing listens there (check \`ss -tlnp\`, inet_interfaces, or whether the service is down). If it times out, it's a firewall.
+2. **TLS.** If there's no STARTTLS in the EHLO reply, Postfix couldn't load its certificate and key (mail.log says which).
+3. **Login.** If the connection is lost after STARTTLS, look at the SASL socket to Dovecot. A 535 means a wrong password (test with \`doveadm auth test USER\`).
+4. **Recipient.** 550 User unknown means the address isn't an account and isn't in aliases.db (\`postfix check\`, \`newaliases\`). 454/554 Relay access denied means the sender isn't logged in or isn't allowed to relay.
+5. **Delivery.** If the message was accepted but hasn't arrived, check \`mailq\` (deferred, with the reason) and the delivery line in mail.log.
+6. **Reading.** If it was delivered but is invisible, compare home_mailbox with mail_location.
 
 :::practice
 Q: swaks gets "250 2.0.0 Ok: queued as 7A1B2C3D4E", but the recipient at another company never receives it. What do you check first on your server?
-A: \`mailq\` and the mail.log lines for 7A1B2C3D4E: the message is probably **deferred**, with the reason (DNS, connection, remote refusal).
+A: Check \`mailq\` and the mail.log lines for 7A1B2C3D4E. The message is probably **deferred**, and you'll see the reason (DNS, connection, remote refusal).
 Q: The EHLO reply on 587 has no STARTTLS line. Which two settings and which log lines do you look at?
-A: \`smtpd_tls_cert_file\` and \`smtpd_tls_key_file\` (do they match?), and the "cannot get RSA private key ... disabling TLS support" warnings in mail.log.
+A: Look at \`smtpd_tls_cert_file\` and \`smtpd_tls_key_file\` (do they match?), and at the "cannot get RSA private key ... disabling TLS support" warnings in mail.log.
 :::
 
 `,
@@ -419,60 +439,60 @@ A: \`smtpd_tls_cert_file\` and \`smtpd_tls_key_file\` (do they match?), and the 
 // --- Primer -------------------------------------------------------------------------
 
 export const EMAIL_PRIMER: Primer = {
-  oneLiner: 'Email is **store and forward**: an SMTP server (Postfix) accepts a message, keeps it in a queue and delivers it into a mailbox (or to the next server); an IMAP server (Dovecot) lets the owner read that mailbox.',
+  oneLiner: 'Email is **store and forward**. An SMTP server (Postfix) accepts a message, keeps it in a queue, and delivers it into a mailbox (or passes it to the next server). An IMAP server (Dovecot) then lets the owner read that mailbox.',
   analogy: `
-A post office. The **MX record** is the address of the post office that serves a town. Anyone may drop letters *for this town* at its counter (port 25), but to send letters elsewhere you must show your badge (log in on port 587): otherwise anybody could ship junk mail through it (an **open relay**).
+Think of a post office. The **MX record** is the address of the post office that serves a town. Anyone may drop letters *for this town* at its counter (port 25). To send letters elsewhere, though, you must show your badge (log in on port 587). Why? Because otherwise anybody could ship junk mail through it (an **open relay**).
 
-Letters wait in the back room (the **queue**) until they are delivered: to a PO box in this office (local delivery), or onto the van to the next office (the relay). A letter for "Sales" goes to the people on the Sales list (**aliases**), but only once the clerk's printed copy of the list is updated (**newaliases**). Owners pick up their mail at a different window (IMAP), and that window must look in the same PO boxes the clerk fills.`,
+Letters wait in the back room (the **queue**) until they're delivered. They either go to a PO box in this office (local delivery), or onto the van to the next office (the relay). A letter for "Sales" goes to the people on the Sales list (**aliases**), but only once the clerk's printed copy of the list has been updated (**newaliases**). Owners pick up their mail at a different window (IMAP), and that window has to look in the same PO boxes the clerk fills.`,
   ideas: [
     {
       title: 'MX records and ports',
-      explain: 'DNS says which server receives mail for a domain; 25 is server to server, 587 is users sending (TLS + login), 993 is users reading.',
-      example: '`dig +short MX corp.lab` → 10 mail01.corp.lab. On mail01, `ss -tlnp` shows master on 25 and 587, dovecot on 143 and 993.',
+      explain: 'DNS says which server receives mail for a domain. Then there are three ports: 25 is server to server, 587 is users sending (TLS + login), and 993 is users reading.',
+      example: `Run \`dig +short MX corp.lab\` and you get → 10 mail01.corp.lab. On mail01, \`ss -tlnp\` shows master on 25 and 587, and dovecot on 143 and 993.`,
     },
     {
       title: 'The SMTP dialogue',
-      explain: 'EHLO, (STARTTLS, AUTH), MAIL FROM, RCPT TO, DATA: each command gets a code, and 4xx means "later", 5xx "never".',
-      example: '`swaks --to dana@corp.lab --server mail01.corp.lab` prints every command and reply; "250 2.0.0 Ok: queued as 3F2A81C0D4" means accepted.',
+      explain: 'The commands are EHLO, (STARTTLS, AUTH), MAIL FROM, RCPT TO, DATA. Each command gets a code back, where 4xx means "later" and 5xx means "never".',
+      example: `\`swaks --to dana@corp.lab --server mail01.corp.lab\` prints every command and every reply. When you see "250 2.0.0 Ok: queued as 3F2A81C0D4", the message was accepted.`,
     },
     {
       title: 'Relaying only for trusted or logged-in senders',
-      explain: 'Mail for its own domains is accepted from anyone; mail for other domains only from mynetworks or after a login.',
-      example: 'On port 25 without login, `swaks --to x@example.org` gets "454 4.7.1 Relay access denied"; on 587 with --auth-user it is queued.',
+      explain: 'A server accepts mail for its own domains from anyone. Mail for other domains is only accepted from mynetworks or after a login.',
+      example: `On port 25 without a login, \`swaks --to x@example.org\` gets "454 4.7.1 Relay access denied". On 587 with --auth-user, the same message is queued.`,
     },
     {
       title: 'Queue, aliases, mailbox',
-      explain: 'Accepted mail is queued; local addresses go through aliases.db to ~/Maildir; outside mail goes to the relay. Problems leave it deferred in the queue.',
-      example: '`mailq` lists waiting mail with the reason; `newaliases` rebuilds /etc/aliases.db; mail.log says "delivered to maildir".',
+      explain: 'Accepted mail is queued first. Local addresses then go through aliases.db to ~/Maildir, and outside mail goes to the relay. If there\'s a problem, the mail stays deferred in the queue.',
+      example: `Three things to try: \`mailq\` lists waiting mail with the reason, \`newaliases\` rebuilds /etc/aliases.db, and mail.log says "delivered to maildir".`,
     },
     {
       title: 'Reading where it was written',
-      explain: 'Dovecot reads the mailbox Postfix writes; home_mailbox and mail_location must agree. Logins need TLS.',
-      example: "`curl -s 'imaps://mail01.corp.lab/INBOX?ALL' -u dana:PW` → * SEARCH 1 2. Without TLS (imap://) Dovecot refuses the password.",
+      explain: 'Dovecot reads the mailbox that Postfix writes, so home_mailbox and mail_location must agree. Logins need TLS.',
+      example: `\`curl -s 'imaps://mail01.corp.lab/INBOX?ALL' -u dana:PW\` → * SEARCH 1 2. Without TLS (imap://), Dovecot refuses the password.`,
     },
   ],
   walkthrough: {
     title: 'alice writes to sales@corp.lab, and dana reads it',
     steps: [
-      { label: 'Find the server', detail: 'alice\'s client sends through mail01.corp.lab:587 (her settings); other companies would look up the MX of corp.lab.' },
-      { label: 'Log in over TLS', detail: 'EHLO, STARTTLS, then AUTH PLAIN: Postfix asks Dovecot through private/auth; "235 Authentication successful".' },
-      { label: 'Recipient check', detail: 'RCPT TO:<sales@corp.lab>: corp.lab is local, and sales is in aliases.db, so "250 2.1.5 Ok".' },
-      { label: 'Queued', detail: 'After DATA: "250 2.0.0 Ok: queued as 3F2A81C0D4". The message is on disk.' },
-      { label: 'Delivered', detail: 'local expands sales → dana, alice and writes ~dana/Maildir/new/…: mail.log "orig_to=<sales@corp.lab> … status=sent (delivered to maildir)".' },
-      { label: 'Read', detail: 'dana\'s client logs in to Dovecot on 993 and sees the new message in INBOX.' },
+      { label: 'Find the server', detail: 'alice\'s client sends through mail01.corp.lab:587, because that\'s in her settings. Other companies would look up the MX of corp.lab instead.' },
+      { label: 'Log in over TLS', detail: 'The client sends EHLO, STARTTLS, then AUTH PLAIN. Postfix asks Dovecot through private/auth and answers "235 Authentication successful".' },
+      { label: 'Recipient check', detail: 'Next comes RCPT TO:<sales@corp.lab>. corp.lab is local and sales is in aliases.db, so the answer is "250 2.1.5 Ok".' },
+      { label: 'Queued', detail: 'After DATA the server says "250 2.0.0 Ok: queued as 3F2A81C0D4". The message is now on disk.' },
+      { label: 'Delivered', detail: 'local expands sales → dana, alice and writes ~dana/Maildir/new/…. You can see it in mail.log: "orig_to=<sales@corp.lab> … status=sent (delivered to maildir)".' },
+      { label: 'Read', detail: 'dana\'s client logs in to Dovecot on 993, and she sees the new message in INBOX.' },
     ],
   },
   misconceptions: [
-    { myth: '"Relay access denied" means the mail server is broken.', truth: 'It is refusing to forward mail for someone who has not logged in: send on 587 with a login.' },
-    { myth: 'Editing /etc/aliases takes effect at once.', truth: 'Postfix reads /etc/aliases.db: run newaliases.' },
-    { myth: 'If the sender got "queued", the recipient has the mail.', truth: 'It may be deferred in the queue (mailq), or delivered where the reader does not look.' },
-    { myth: 'postfix reload applies every setting.', truth: 'inet_interfaces needs stop/start.' },
+    { myth: '"Relay access denied" means the mail server is broken.', truth: 'The server is refusing to forward mail for someone who hasn\'t logged in. Send on 587 with a login.' },
+    { myth: 'Editing /etc/aliases takes effect at once.', truth: 'Postfix reads /etc/aliases.db, so you have to run newaliases first.' },
+    { myth: 'If the sender got "queued", the recipient has the mail.', truth: 'Not yet. It may be deferred in the queue (mailq), or delivered somewhere the reader doesn\'t look.' },
+    { myth: 'postfix reload applies every setting.', truth: 'Not all of them: inet_interfaces needs stop/start.' },
   ],
   checks: [
     { q: 'Which DNS record names the server that receives mail for a domain?', a: 'The MX record.' },
-    { q: 'Which ports: send as a user, receive from other servers, read over TLS?', a: '587, 25, 993.' },
-    { q: 'What do you run after editing /etc/aliases?', a: 'newaliases.' },
-    { q: 'Where do you see mail that was accepted but not delivered yet?', a: 'In the queue: mailq (with the reason).' },
+    { q: 'Which ports do you use to send as a user, to receive from other servers, and to read over TLS?', a: 'In that order: 587, 25, 993.' },
+    { q: 'What do you run after editing /etc/aliases?', a: 'You run newaliases.' },
+    { q: 'Where do you see mail that was accepted but not delivered yet?', a: 'In the queue. Run mailq, which also shows the reason.' },
   ],
 };
 

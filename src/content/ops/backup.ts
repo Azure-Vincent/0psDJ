@@ -154,65 +154,73 @@ export const BACKUP_LESSON: Lesson = {
   moduleId: 'F',
   title: 'Backups (restic, systemd timers)',
   level: 'intermediate',
-  summary: 'Plan and run backups: recovery objectives (RPO, RTO), 3-2-1, full, incremental and deduplicated backups, an encrypted restic repository over SSH, scheduling with systemd timers, retention, monitoring, restore tests, and the errors each layer produces.',
+  summary: 'You\'ll plan and run backups here. We start with the recovery objectives (RPO, RTO) and 3-2-1, then full, incremental and deduplicated backups. After that comes an encrypted restic repository over SSH, scheduling with systemd timers, retention, monitoring, restore tests, and the errors each layer produces.',
   concepts: ['bk.schedule', 'bk.transport', 'bk.operate', 'bk.restore'],
   what: `
-Backups protect against a deleted file, a corrupted database, a dead disk, a burnt server and ransomware. A restore can cover a single file or a whole server.
+Why do we keep backups? Because data gets lost in several ways, and a backup protects against all of them: a deleted file, a corrupted database, a dead disk, a burnt server and ransomware. When you restore, you might bring back a single file, or you might bring back a whole server.
 
-Related: [SSH](#/lesson/ssh/what) carries the data and authenticates the clients, [systemd](#/lesson/systemd/what) runs the jobs, and a [database dump](#/lesson/database/internals) lets a file backup include a database.
+A few other lessons connect to this one. [SSH](#/lesson/ssh/what) carries the data and authenticates the clients, [systemd](#/lesson/systemd/what) runs the jobs, and a [database dump](#/lesson/database/internals) is what lets a file backup include a database.
 
 ### Two numbers decide the design
-- **RPO** (recovery point objective): how much work may be lost, measured in time. A nightly backup can lose up to a day; an RPO of one hour needs hourly backups (or replication).
-- **RTO** (recovery time objective): how long the service may be down while it is restored. Restoring 2 TB over a slow link takes hours; a low RTO needs fast local copies or a standby system.
+Before you pick a tool or a schedule, you need two numbers. Each one answers a different question about a failure.
+
+- **RPO** (recovery point objective): how much work you're allowed to lose, measured in time. With a nightly backup you can lose up to a day. If the RPO is one hour, you need hourly backups (or replication).
+- **RTO** (recovery time objective): how long the service is allowed to be down while you restore it. Restoring 2 TB over a slow link takes hours, so a low RTO needs fast local copies or a standby system.
 
 :::practice
-Q: A team can lose at most four hours of work, and the service must be back within one hour after a failure. Which number is the RPO and which the RTO?
-A: Four hours is the **RPO** (how much data may be lost: back up at least every four hours); one hour is the **RTO** (how long the restore may take).
+Q: A team can lose at most four hours of work, and after a failure the service must be back within one hour. Which of those numbers is the RPO, and which is the RTO?
+A: Four hours is the **RPO** (how much data may be lost, so back up at least every four hours); one hour is the **RTO** (how long the restore may take).
 :::
 
 ### The 3-2-1 rule
-Keep **3** copies of the data (the original and two backups), on **2** different kinds of storage, with **1** copy off-site. Add an **offline or immutable** copy that ransomware with administrator rights cannot delete, and **0** errors in restore tests.
+The name is the rule. Keep **3** copies of the data (that's the original and two backups), on **2** different kinds of storage, with **1** copy off-site.
+
+There are two additions you should know as well. The first is an **offline or immutable** copy: one that ransomware can't delete, even when it has administrator rights. The second is **0** errors in restore tests.
 
 :::practice
-Q: All backups are on a second disk inside the same server. Which part of 3-2-1 is missing?
-A: The **off-site** copy (and arguably a second kind of storage): a fire, theft or ransomware on that server takes both copies.
+Q: All the backups sit on a second disk inside the same server. Which part of 3-2-1 is missing?
+A: The **off-site** copy (and arguably a second kind of storage): a fire, a theft or ransomware on that server takes both copies.
 :::
 
 ### The pieces
-- **Clients** (srv01, db01, fs01): the servers whose data is backed up.
-- **Backup server / repository** (bak01): one restic repository per client, on its own disk.
-- **Snapshots**: one per run, each a complete picture of the files at that moment.
-- **Restore tests**: the only proof that the backups work.
+Here are the parts of a backup setup, with the lab machines that play each role:
 
-> Lab: **bak01** (10.0.20.45) keeps encrypted **restic** repositories in /srv/backup/restic. Every night **srv01** (02:30), **db01** (02:45, after its database dump) and **fs01** (03:00) run **restic-backup.service** from **restic-backup.timer**: back up over SFTP as the user restic, then apply the retention policy. The lab starts on Monday morning with a week of snapshots; **Lab 8** puts a new server (wiki01) under backup. Simulated: systemd services and timers, systemd-analyze calendar and verify, restic 0.14 (init, backup, snapshots, ls, restore, forget, prune, check, stats, unlock) over the sftp: backend with known_hosts and authorized_keys restrictions, the backup disk, tar, rsync, sha256sum, df and du. Not simulated: sub-file deduplication (chunks are whole files), REST or S3 backends, the mount, diff, find, copy and key commands, ransomware.
+- **Clients** (srv01, db01, fs01): these are the servers whose data gets backed up.
+- **Backup server / repository** (bak01): it holds one restic repository per client, on its own disk.
+- **Snapshots**: you get one per run, and each one is a complete picture of the files at that moment.
+- **Restore tests**: they're the only proof that the backups work.
+
+> Lab: **bak01** (10.0.20.45) keeps encrypted **restic** repositories in /srv/backup/restic. Every night **srv01** (02:30), **db01** (02:45, after its database dump) and **fs01** (03:00) run **restic-backup.service**, which is started by **restic-backup.timer**. Each of them backs up over SFTP as the user restic, and then applies the retention policy. The lab starts on Monday morning with a week of snapshots already in place, and **Lab 8** puts a new server (wiki01) under backup. Simulated: systemd services and timers, systemd-analyze calendar and verify, restic 0.14 (init, backup, snapshots, ls, restore, forget, prune, check, stats, unlock) over the sftp: backend with known_hosts and authorized_keys restrictions, the backup disk, tar, rsync, sha256sum, df and du. Not simulated: sub-file deduplication (chunks are whole files), REST or S3 backends, the mount, diff, find, copy and key commands, ransomware.
 
 :::practice
-Q: Where do the backups of srv01, db01 and fs01 end up in the lab?
+Q: In the lab, where do the backups of srv01, db01 and fs01 end up?
 A: On **bak01**, in one encrypted restic repository per client under /srv/backup/restic (its own disk).
-Q: What is the only real proof that a backup works?
-A: A **restore test**: bringing data back from it and checking it.
+Q: What's the only real proof that a backup works?
+A: A **restore test**: you bring data back from the backup and check it.
 :::
 
 `,
 
   internals: `
 ### 1. Full, incremental, differential, deduplicated
-- **Full**: copy everything every time. Simple to restore, slow and large.
-- **Incremental**: copy what changed since the **last backup of any kind**. Small and fast, but a restore needs the full plus every incremental in order.
-- **Differential**: copy what changed since the **last full**. Grows during the week; a restore needs the full plus the newest differential.
-- **Deduplicated snapshots** (restic, Borg, many commercial products): each run stores only data chunks the repository does not have yet, yet every snapshot is complete. Restoring any snapshot is as simple as restoring a full one, and old snapshots can be deleted in any order.
+There are four ways a backup run can decide what to copy. They differ in how much each run stores and in what you need at restore time.
 
-**Mirrors** (rsync --delete, RAID, replication) are not backups: a deletion or corruption is copied too, within seconds. **Snapshots** of a filesystem or VM on the same storage protect against mistakes, not against losing that storage.
+- **Full**: copy everything, every time. It's simple to restore, but slow and large.
+- **Incremental**: copy what changed since the **last backup of any kind**. Each run is small and fast. The cost comes at restore time: you need the full plus every incremental, applied in order.
+- **Differential**: copy what changed since the **last full**. It grows during the week, but a restore only needs the full plus the newest differential.
+- **Deduplicated snapshots** (restic, Borg, many commercial products): each run stores only the data chunks the repository doesn't have yet, and still every snapshot is complete. That means restoring any snapshot is as simple as restoring a full one, and you can delete old snapshots in any order.
+
+Now, what about a mirror? **Mirrors** (rsync --delete, RAID, replication) are not backups, because a deletion or a corruption is copied too, within seconds. **Snapshots** of a filesystem or a VM that live on the same storage protect you against mistakes, but not against losing that storage.
 
 :::practice
-Q: Full backup on Sunday, incrementals Monday to Thursday. The server dies on Friday morning. What do you need to restore Thursday night's state?
+Q: You take a full backup on Sunday and incrementals from Monday to Thursday. The server dies on Friday morning. What do you need to restore Thursday night's state?
 A: Sunday's **full** and **all four** incrementals (Monday, Tuesday, Wednesday, Thursday), applied in order.
-Q: Why is an rsync --delete mirror to another server not a backup?
-A: It reproduces deletions and corruption on the next run: it keeps only the **current** state, no earlier points in time.
+Q: Why isn't an rsync --delete mirror to another server a backup?
+A: It reproduces deletions and corruption on the next run: it keeps only the **current** state, with no earlier points in time.
 :::
 
 ### 2. How restic stores data
-A restic **repository** is a directory (local, or on a server reached by SFTP, REST or S3):
+A restic **repository** is a directory. It can be local, or it can sit on a server that restic reaches by SFTP, REST or S3. Here's what's inside it:
 \`\`\`
 config        repository ID and version
 keys/         the master key, encrypted with each password
@@ -221,48 +229,58 @@ index/        which blob is in which pack
 data/00…ff/   pack files: encrypted chunks of file contents and directory trees
 locks/        one file per running command
 \`\`\`
-\`restic backup\` reads each file, cuts it into chunks, hashes each chunk (SHA-256) and uploads only chunks whose hash is not in the index. Unchanged files are detected from the **parent snapshot** (same size, time and inode: not even read). Everything is **encrypted and authenticated** (AES-256 and Poly1305) on the client, so bak01 sees only ciphertext. The password unlocks the master key in keys/: **losing the password loses the backups**.
+Let's follow what \`restic backup\` does with that layout. It reads each file, cuts it into chunks, and hashes each chunk (SHA-256). Then it uploads only the chunks whose hash isn't in the index yet. That's why a second run is so much smaller than the first.
+
+For unchanged files it does even less work. restic compares each file with the **parent snapshot**: if the size, time and inode are the same, the file isn't even read.
+
+Everything is **encrypted and authenticated** (AES-256 and Poly1305) on the client, so bak01 only ever sees ciphertext. The password unlocks the master key in keys/. The consequence is serious: **losing the password loses the backups**.
 
 :::practice
-Q: The second backup of an unchanged server finishes in seconds and adds almost nothing. Is the second snapshot incomplete?
-A: **No.** It is complete: it points to the same chunks as the first; only new chunks are stored (**deduplication**).
+Q: The second backup of an unchanged server finishes in seconds and adds almost nothing. Is that second snapshot incomplete?
+A: **No.** It's complete: it points to the same chunks as the first one, and only new chunks are stored (**deduplication**).
 Q: bak01's disk is stolen. Can the thief read srv01's files from the repository?
-A: Not without the repository **password**: everything is encrypted on the client before it is uploaded.
+A: Not without the repository **password**: everything is encrypted on the client before it's uploaded.
 :::
 
 ### 3. Getting the data there safely: SSH
-With \`RESTIC_REPOSITORY=sftp:restic@bak01.corp.lab:/srv/backup/restic/srv01\`, restic starts \`ssh restic@bak01.corp.lab -s sftp\`. Nobody types a password at 02:30, so:
+How does the data travel to bak01? With \`RESTIC_REPOSITORY=sftp:restic@bak01.corp.lab:/srv/backup/restic/srv01\`, restic starts \`ssh restic@bak01.corp.lab -s sftp\` and works through that connection. Nobody is there to type a password at 02:30, so the login has to work unattended and still be safe. Three things make that possible:
 - each client has its own **key** (/root/.ssh/id_ed25519, no passphrase, mode 0600);
-- bak01 accepts it for the user restic only from that client: \`restrict,from="10.0.20.10" ssh-ed25519 AAAA… root@srv01\` in /home/restic/.ssh/authorized_keys;
-- the client trusts bak01 only with the **host key** in /root/.ssh/known_hosts, verified by its fingerprint. When the host key changes, ssh refuses and every backup fails: verify the new fingerprint, never switch checking off.
+- bak01 accepts that key for the user restic, and only when it comes from that client. The line in /home/restic/.ssh/authorized_keys looks like this: \`restrict,from="10.0.20.10" ssh-ed25519 AAAA… root@srv01\`;
+- the client trusts bak01 only when it presents the **host key** stored in /root/.ssh/known_hosts, which you verified by its fingerprint. When the host key changes, ssh refuses to connect and every backup fails. The right response is to verify the new fingerprint. Never switch the checking off.
 
-The backup user on the server is not root, and one client cannot read another client's repository contents (each has its own password).
+Two more protections follow from this design. The backup user on the server isn't root. And one client can't read another client's repository contents, because each repository has its own password.
 
 :::practice
 Q: What does \`from="10.0.20.10"\` in front of a key in authorized_keys do?
-A: The key is accepted **only from that address**: a copy of the key used elsewhere is refused.
-Q: After bak01 was reinstalled, every backup fails with "REMOTE HOST IDENTIFICATION HAS CHANGED". What is the safe fix?
+A: The key is accepted **only from that address**: a copy of the key used anywhere else is refused.
+Q: After bak01 was reinstalled, every backup fails with "REMOTE HOST IDENTIFICATION HAS CHANGED". What's the safe fix?
 A: Get the **new fingerprint** from bak01's console, compare it with \`ssh-keyscan … | ssh-keygen -lf -\`, then replace the old key (\`ssh-keygen -R bak01.corp.lab\`, add the new one). Not StrictHostKeyChecking=no.
 :::
 
 ### 4. Settings in the environment
-restic reads its settings from **environment variables**: RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE (or RESTIC_PASSWORD). A variable set in a shell (\`X=1\`) stays in that shell; **export** passes it to programs started from it. \`set -a\` exports every variable assigned until \`set +a\`, so
+restic reads its settings from **environment variables**: RESTIC_REPOSITORY, and RESTIC_PASSWORD_FILE (or RESTIC_PASSWORD). To use them by hand, you need to know how a shell treats variables.
+
+A variable you set in a shell (\`X=1\`) stays in that shell. It's **export** that passes the variable on to programs started from the shell. \`set -a\` exports every variable that gets assigned until \`set +a\`. So this line
 
 \`\`\`
 set -a; . /etc/restic/env; set +a
 \`\`\`
 
-reads the file (\`.\` runs it in the current shell) and exports both settings. systemd reads the same file with **EnvironmentFile=/etc/restic/env** (a missing file is an error; \`EnvironmentFile=-/path\` makes it optional). \`sudo\` resets the environment: run \`sudo -i\` first, or load the file inside the root shell.
+reads the file (the \`.\` runs it in the current shell) and exports both settings, which means restic can see them.
+
+systemd reads the same file with **EnvironmentFile=/etc/restic/env**. If that file is missing, it's an error. Writing \`EnvironmentFile=-/path\` makes the file optional.
+
+One trap to watch for: \`sudo\` resets the environment. Run \`sudo -i\` first, or load the file inside the root shell.
 
 :::practice
 Q: You run \`. /etc/restic/env\` (without set -a), then \`restic snapshots\`. restic says "Please specify repository location". Why?
-A: The variables were set in the shell but not **exported**, so the restic process does not see them. Use \`set -a\` (or export).
-Q: What happens when the file named in EnvironmentFile= (without "-") does not exist?
-A: systemd does not start the command: "Failed to load environment files", Result=resources.
+A: The variables were set in the shell but not **exported**, so the restic process doesn't see them. Use \`set -a\` (or export).
+Q: What happens when the file named in EnvironmentFile= (without "-") doesn't exist?
+A: systemd doesn't start the command: "Failed to load environment files", Result=resources.
 :::
 
 ### 5. Scheduling with systemd timers
-A **timer** unit starts a **service** unit of the same name on a schedule:
+A **timer** unit starts a **service** unit of the same name on a schedule. Here's the timer for the backup job:
 \`\`\`
 # /etc/systemd/system/restic-backup.timer
 [Timer]
@@ -273,39 +291,50 @@ RandomizedDelaySec=5min
 [Install]
 WantedBy=timers.target
 \`\`\`
-- **OnCalendar=** *weekday year-month-day hour:minute:second*: \`*-*-* 02:30:00\` (daily), \`Mon..Fri 22:00\`, \`*-*-01 03:00\` (monthly), \`daily\`, \`hourly\`. Several OnCalendar= lines add up. \`systemd-analyze calendar EXPR\` shows the next run; an invalid expression is ignored, and a timer with no trigger left refuses to start.
-- **OnBootSec=** / **OnUnitActiveSec=**: relative to boot, or to the last run.
-- **Persistent=true**: if the machine was off at the scheduled time, run right after boot.
-- The service is **Type=oneshot**: it is active while the job runs and inactive (dead) afterwards, with status=0/SUCCESS or failed.
+Let's go through the settings you'll meet:
 
-Compared with **cron**: each run is logged under the unit (journalctl -u), failures show in \`systemctl --failed\`, the job gets a defined environment, dependencies (After=network-online.target) and resource limits (Nice=, IOSchedulingClass=idle), and missed runs can be caught up.
+- **OnCalendar=** takes the form *weekday year-month-day hour:minute:second*. Some examples: \`*-*-* 02:30:00\` (daily), \`Mon..Fri 22:00\`, \`*-*-01 03:00\` (monthly), \`daily\`, \`hourly\`. If you write several OnCalendar= lines, they add up. \`systemd-analyze calendar EXPR\` shows you the next run. Be careful here: an invalid expression is ignored, and a timer with no trigger left refuses to start.
+- **OnBootSec=** / **OnUnitActiveSec=**: these are relative times, counted from boot or from the last run.
+- **Persistent=true**: if the machine was off at the scheduled time, the job runs right after boot.
+- The service is **Type=oneshot**. That means it's active while the job runs and inactive (dead) afterwards, with status=0/SUCCESS or failed.
 
-After editing unit files: **systemctl daemon-reload**. **enable** makes the timer start at boot; **--now** starts it immediately.
+Why a timer and not **cron**? With a timer, each run is logged under the unit (journalctl -u), and failures show up in \`systemctl --failed\`. The job also gets a defined environment, dependencies (After=network-online.target) and resource limits (Nice=, IOSchedulingClass=idle), and missed runs can be caught up.
+
+Two commands go with every change. After you edit unit files, run **systemctl daemon-reload**, because systemd keeps using the units as it loaded them. **enable** makes the timer start at boot, and **--now** starts it immediately as well.
 
 :::practice
 Q: A timer has OnCalendar=*-*-* 02:30:00 and Persistent=true. The server was off from 01:00 to 07:00. When does the backup run?
 A: Right after the server is up again (around 07:00): Persistent=true catches up the missed run.
 Q: You edited OnCalendar= and restarted the timer, but list-timers still shows the old time. What did you forget?
-A: **systemctl daemon-reload**: systemd still uses the unit as it was loaded.
+A: **systemctl daemon-reload**: systemd is still using the unit as it was loaded.
 :::
 
 ### 6. Retention
-Without retention, snapshots pile up until the backup disk is full. \`restic forget\` applies a **policy** per host and paths:
-- \`--keep-last N\`: the newest N snapshots;
-- \`--keep-daily 7\`: the newest snapshot of each of the last 7 days that have one; similarly **--keep-weekly**, **--keep-monthly**, **--keep-yearly**;
-- \`--keep-within 30d\`: everything from the last 30 days.
+What happens if you never delete a snapshot? They pile up until the backup disk is full. So \`restic forget\` applies a **policy**, per host and paths, that says which snapshots to keep:
+- \`--keep-last N\`: keep the newest N snapshots;
+- \`--keep-daily 7\`: keep the newest snapshot of each of the last 7 days that have one. **--keep-weekly**, **--keep-monthly** and **--keep-yearly** work in a similar way;
+- \`--keep-within 30d\`: keep everything from the last 30 days.
 
-A snapshot is kept if any rule keeps it ("daily snapshot, weekly snapshot" in the reasons column). **forget** only removes snapshot records; **prune** (or \`forget --prune\`) deletes the data no remaining snapshot uses, which is what frees space. Always try a new policy with **--dry-run**.
+A snapshot is kept if any one rule keeps it. You can see which rules did so in the reasons column ("daily snapshot, weekly snapshot").
+
+There are two separate steps here, and people often mix them up. **forget** only removes snapshot records. **prune** (or \`forget --prune\`) deletes the data that no remaining snapshot uses, and that's the step that frees space. Always try a new policy with **--dry-run** first.
 
 :::practice
-Q: After restic forget --keep-daily 7, df on bak01 shows the same usage. Why?
+Q: After restic forget --keep-daily 7, df on bak01 shows the same usage as before. Why?
 A: forget only removes the snapshot records: run **prune** (or forget --prune) to delete the unused data.
-Q: Which policy gives a week of daily restore points, a month of weekly ones and half a year of monthly ones?
+Q: Which policy gives you a week of daily restore points, a month of weekly ones and half a year of monthly ones?
 A: \`--keep-daily 7 --keep-weekly 4 --keep-monthly 6\`.
 :::
 
 ### 7. Consistency: what is inside the files
-Backing up the files of a running database can catch it in the middle of a write: the copy may not start. Back up a **dump** instead (db01 runs pg_dump at 02:15, the restic job at 02:45 picks up /var/backups/postgresql), or stop the service, or use filesystem/VM snapshots with the application's help (fsfreeze, VSS on Windows). The same applies to mail spools, VM disks and anything that writes continuously.
+So far we've treated files as things you can copy at any time. A running database breaks that assumption. If you back up its files while it's running, you can catch it in the middle of a write, and the copy may not start.
+
+What do you do instead? You have three options:
+- Back up a **dump**. This is what db01 does: it runs pg_dump at 02:15, and the restic job at 02:45 picks up /var/backups/postgresql.
+- Stop the service while the backup runs.
+- Use filesystem/VM snapshots with the application's help (fsfreeze, VSS on Windows).
+
+The same applies to mail spools, VM disks and anything else that writes continuously.
 
 :::practice
 Q: Why does db01 back up /var/backups/postgresql instead of /var/lib/postgresql?
@@ -366,22 +395,23 @@ A: **VSS** (Volume Shadow Copy Service), which asks applications to flush and pa
   ],
 
   configIntro: `
-A backup job is configured in four places:
-- **What and where**: the script or command line (paths, --exclude-file, --tag) and **/etc/restic/env** (repository and password file).
+A backup job is configured in four places, and each one answers a different question:
+- **What and where**: the script or command line (paths, --exclude-file, --tag) and **/etc/restic/env** (the repository and the password file).
 - **When**: the **timer** unit (OnCalendar=, Persistent=).
 - **How it runs**: the **service** unit (Type=oneshot, EnvironmentFile=, User=, Nice=).
-- **How long**: the retention policy (restic forget --keep-…), usually at the end of the script.
+- **How long**: the retention policy (restic forget --keep-…), which usually sits at the end of the script.
 
 ### Checking a change before it fails at night
-- \`systemd-analyze calendar "EXPR"\`: is the expression valid, when is the next run?
-- \`systemd-analyze verify /etc/systemd/system/restic-backup.timer\`: unit file errors.
+A backup job runs when nobody is watching, so a mistake only shows up the next morning. You can check each kind of change right away:
+- \`systemd-analyze calendar "EXPR"\`: is the expression valid, and when is the next run?
+- \`systemd-analyze verify /etc/systemd/system/restic-backup.timer\`: this reports unit file errors.
 - \`systemctl daemon-reload\`, then \`systemctl list-timers\` and one \`systemctl start restic-backup.service\`.
-- After changing paths or excludes: \`restic ls latest PATH\` on the new snapshot.
+- After you change paths or excludes: \`restic ls latest PATH\` on the new snapshot.
 
 :::practice
 Q: How do you see when "Mon..Fri 22:00" will fire next, without changing any unit?
 A: \`systemd-analyze calendar "Mon..Fri 22:00"\`.
-Q: An exclude file contains "*.dump". Which files does it exclude?
+Q: An exclude file contains "*.dump". Which files does that exclude?
 A: **Every** file whose name ends in .dump, in any directory: a pattern without a slash matches names anywhere. Use an absolute path to exclude one place only.
 :::
 
@@ -416,54 +446,62 @@ A: **Every** file whose name ends in .dump, in any directory: a pattern without 
 
   operateIntro: `
 ### Every morning: did it work?
-- \`systemctl list-timers\` on the clients (or central monitoring): every timer has a NEXT and a recent LAST.
-- \`systemctl --failed\` and \`journalctl -u restic-backup.service\`: last night's result and restic's summary.
-- The **age of the newest snapshot** (restic snapshots --latest 1): the only check that also catches a job that stopped running.
+There are four things to look at each morning. The first two tell you about last night's run. The last two catch problems that produce no error at all.
+
+- \`systemctl list-timers\` on the clients (or your central monitoring): every timer should have a NEXT and a recent LAST.
+- \`systemctl --failed\` and \`journalctl -u restic-backup.service\`: these give you last night's result and restic's summary.
+- The **age of the newest snapshot** (restic snapshots --latest 1): this is the only check that also catches a job that stopped running.
 - **Free space** on the backup server (df -h /srv/backup).
 
 :::practice
 Q: Every job in the monitoring is green, but one server's newest snapshot is four days old. How can that be?
-A: Its job has **not run** for four days (timer stopped, disabled or invalid): a job that never runs never fails. Monitor the snapshot age, not only failures.
-Q: Which command shows when each timer last ran and runs next?
+A: Its job has **not run** for four days (the timer is stopped, disabled or invalid): a job that never runs never fails. Monitor the snapshot age, not only failures.
+Q: Which command shows when each timer last ran and when it runs next?
 A: \`systemctl list-timers\`.
 :::
 
 ### Restoring
-1. Find the right snapshot: \`restic snapshots\`, \`restic ls SNAPSHOT PATH\` (the version from before the mistake, not necessarily the latest).
+When something has to come back, work through these steps in order:
+
+1. Find the right snapshot with \`restic snapshots\` and \`restic ls SNAPSHOT PATH\`. You want the version from before the mistake, and that's not necessarily the latest one.
 2. Restore **somewhere else** first: \`restic restore SNAPSHOT --target /tmp/restore --include PATH\`.
-3. Check it (content, owner, mode), then copy back only what was lost: \`cp -a\`. Restoring a whole directory over a live one rolls back everything changed since.
+3. Check what you got (content, owner, mode), then copy back only what was lost, using \`cp -a\`. Why not restore straight over the original? Because restoring a whole directory over a live one rolls back everything that changed since.
 4. Record what happened and how long it took.
 
 :::practice
 Q: A user deleted one file from a share that colleagues kept using today. Why not restore the whole share from last night?
-A: It would **overwrite today's work** with last night's state (and bring back files deleted on purpose). Restore only the one file.
+A: It would **overwrite today's work** with last night's state (and bring back files that were deleted on purpose). Restore only the one file.
 Q: Where does \`restic restore latest --target /tmp/r --include /srv/office/a.txt\` put the file?
 A: In **/tmp/r/srv/office/a.txt**: the original path is recreated below the target.
 :::
 
 ### Restore drills and disaster recovery
-Restore something every month, and once in a while a **whole server** onto a spare machine following the written procedure, timing it against the RTO. Keep the procedure, the repository passwords and the backup server's own configuration **outside** the systems they protect: a backup that needs the burnt-down server to be read is no backup.
+Restore something every month. Once in a while, go further and restore a **whole server** onto a spare machine. Follow the written procedure while you do it, and time it against the RTO.
+
+Think about where you keep the things you'd need on that day. The procedure, the repository passwords and the backup server's own configuration all belong **outside** the systems they protect. If you need the burnt-down server in order to read a backup, it's no backup.
 
 :::practice
-Q: The repository passwords are stored only in /etc/restic/password on each client. What is the problem?
-A: If a client is lost, its **password is lost with it**, and its backups cannot be decrypted. Keep a copy in the password safe.
-Q: Why time a full restore drill?
+Q: The repository passwords are stored only in /etc/restic/password on each client. What's the problem with that?
+A: If a client is lost, its **password is lost with it**, and its backups can't be decrypted. Keep a copy in the password safe.
+Q: Why do you time a full restore drill?
 A: To know whether the restore fits the **RTO**, and to find missing steps before a real disaster.
 :::
 
 `,
   troubleshootingIntro: `
 ### Follow the run from the timer to the disk
-1. **Did it run?** \`systemctl list-timers\`, \`systemctl status restic-backup.timer\`: an invalid OnCalendar= or a disabled timer means no run and no error.
-2. **Did systemd start restic?** Result=resources: EnvironmentFile=, User= or ExecStart= is wrong.
-3. **SSH?** "Host key verification failed": the host key changed (verify, then update known_hosts). "Permission denied (publickey,password)": authorized_keys line or from= address on bak01.
-4. **The repository?** "wrong password or no key found": password file. "already locked": an interrupted run; \`restic unlock\`.
-5. **The server's disk?** sftp "Failure" while saving: \`df -h /srv/backup\` on bak01.
-6. **The content?** Success but data missing: paths and excludes; prove with \`restic ls\` and a restore.
+Each layer of a backup run fails with its own message, so we follow the run in the order it happens:
+
+1. **Did it run?** Look at \`systemctl list-timers\` and \`systemctl status restic-backup.timer\`. An invalid OnCalendar= or a disabled timer means there's no run and no error either.
+2. **Did systemd start restic?** If you see Result=resources, then EnvironmentFile=, User= or ExecStart= is wrong.
+3. **SSH?** "Host key verification failed" tells you the host key changed (verify it, then update known_hosts). "Permission denied (publickey,password)" points to bak01: the authorized_keys line or its from= address.
+4. **The repository?** "wrong password or no key found" means the password file. "already locked" means a run was interrupted, and \`restic unlock\` clears it.
+5. **The server's disk?** An sftp "Failure" while saving: run \`df -h /srv/backup\` on bak01.
+6. **The content?** The job succeeds but data is missing: look at the paths and the excludes, then prove it with \`restic ls\` and a restore.
 
 :::practice
-Q: restic-backup.service fails with Result=resources and nothing from restic in the journal. Where do you look?
-A: At what systemd does **before** starting the command: EnvironmentFile= (missing file), User=, ExecStart= path.
+Q: restic-backup.service fails with Result=resources, and there's nothing from restic in the journal. Where do you look?
+A: At what systemd does **before** it starts the command: EnvironmentFile= (missing file), User=, ExecStart= path.
 Q: Every client's backup failed the same night with sftp "Failure" right after "repository … opened". What do you check first?
 A: **Free space** on the backup server: \`df -h /srv/backup\` on bak01.
 :::
@@ -501,59 +539,59 @@ A: **Free space** on the backup server: \`df -h /srv/backup\` on bak01.
 // --- Primer -------------------------------------------------------------------------
 
 export const BACKUP_PRIMER: Primer = {
-  oneLiner: 'A **backup** is a copy of data from a known moment, kept somewhere else, that you have **proven** you can restore; a backup service makes those copies on a **schedule** and keeps them for a defined **time**.',
+  oneLiner: 'A **backup** is a copy of your data from a known moment, kept somewhere else, and you\'ve **proven** that you can restore it. A backup service makes those copies on a **schedule** and keeps them for a defined **time**.',
   analogy: `
-A photographer who copies every day's pictures to an archive in another building. The archive keeps one folder per day (**snapshots**), but never stores the same picture twice: a folder for a day with no new pictures just points to the old ones (**deduplication**). The folders are sealed with a code (the **repository password**); the archive staff cannot open them, and neither can the photographer if the code is lost.
+Think of a photographer who copies every day's pictures to an archive in another building. The archive keeps one folder per day (**snapshots**), but it never stores the same picture twice. If a day has no new pictures, its folder just points to the old ones (**deduplication**). The folders are sealed with a code (the **repository password**). The archive staff can't open them, and if the code is lost, the photographer can't open them either.
 
-A courier takes the copies over every night at 02:30 (**the timer**), shows a pass that only works from the photographer's address (**from=** in authorized_keys), and checks the archive's ID before handing anything over (**the host key**). Old folders are thrown out by a rule: the last week every day, the last month every week (**retention**). And once a month, someone fetches a folder back and checks the pictures are really in it (**the restore test**).`,
+How do the copies get there? A courier takes them over every night at 02:30 (**the timer**). The courier shows a pass that only works from the photographer's address (**from=** in authorized_keys), and checks the archive's ID before handing anything over (**the host key**). Old folders are thrown out by a rule: for the last week keep every day, for the last month keep every week (**retention**). And once a month, someone fetches a folder back and checks that the pictures are really in it (**the restore test**).`,
   ideas: [
     {
       title: 'RPO, RTO and 3-2-1',
-      explain: 'How much data may be lost, how long the restore may take, and enough copies in enough places.',
-      example: 'Nightly backups give an RPO of up to 24 hours. bak01 is one copy on another server; 3-2-1 also asks for an off-site copy.',
+      explain: 'Three questions shape a backup plan: how much data you may lose, how long the restore may take, and whether you have enough copies in enough places.',
+      example: 'Nightly backups give you an RPO of up to 24 hours. In the lab, bak01 is one copy on another server. 3-2-1 also asks for an off-site copy.',
     },
     {
       title: 'Snapshots and deduplication',
-      explain: 'Every run makes a complete snapshot, but only new data is stored.',
-      example: 'On srv01: `set -a; . /etc/restic/env; set +a; restic snapshots` lists a week of nightly snapshots; a second `restic backup` adds a few hundred bytes.',
+      explain: 'Every run makes a complete snapshot, but only the data that is new gets stored.',
+      example: 'Try this on srv01: `set -a; . /etc/restic/env; set +a; restic snapshots` lists a week of nightly snapshots. A second `restic backup` adds only a few hundred bytes.',
     },
     {
       title: 'A scheduled job you can see',
-      explain: 'A systemd timer starts the backup service; each run is logged and its result is visible.',
-      example: '`systemctl list-timers` shows NEXT and LAST for restic-backup.timer; `journalctl -u restic-backup.service` shows last night\'s summary.',
+      explain: 'A systemd timer starts the backup service. Each run is logged, and you can see its result afterwards.',
+      example: '`systemctl list-timers` shows NEXT and LAST for restic-backup.timer, and `journalctl -u restic-backup.service` shows last night\'s summary.',
     },
     {
       title: 'A safe path to the backup server',
-      explain: 'Each client has its own SSH key, accepted only from its address, and checks the server\'s host key.',
-      example: 'bak01\'s /home/restic/.ssh/authorized_keys has `restrict,from="10.0.20.10" ssh-ed25519 AAAA… root@srv01 (restic backups)`.',
+      explain: 'Each client has its own SSH key, and the server accepts that key only from the client\'s address. The client also checks the server\'s host key.',
+      example: 'Look at /home/restic/.ssh/authorized_keys on bak01. It has this line: `restrict,from="10.0.20.10" ssh-ed25519 AAAA… root@srv01 (restic backups)`.',
     },
     {
       title: 'Retention and restores',
-      explain: 'A policy removes old snapshots so the disk does not fill; restores go to a separate place first.',
-      example: '`restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`; `restic restore latest --target /tmp/restore --include /etc/hosts`.',
+      explain: 'A policy removes old snapshots so that the disk doesn\'t fill up. When you restore, you restore to a separate place first.',
+      example: 'The policy: `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`. A restore: `restic restore latest --target /tmp/restore --include /etc/hosts`.',
     },
   ],
   walkthrough: {
-    title: 'srv01\'s backup at 02:30',
+    title: 'What happens in srv01\'s backup at 02:30',
     steps: [
-      { label: 'The timer fires', detail: 'restic-backup.timer elapses at 02:30 (OnCalendar=*-*-* 02:30:00) and starts restic-backup.service.' },
-      { label: 'Settings loaded', detail: 'systemd reads /etc/restic/env (EnvironmentFile=): the repository on bak01 and the password file.' },
-      { label: 'SSH to bak01', detail: 'restic starts ssh as root with /root/.ssh/id_ed25519; srv01 checks bak01\'s host key, bak01 accepts the key from 10.0.20.10 for the user restic.' },
-      { label: 'Only new data', detail: 'restic compares with the previous snapshot, uploads the few changed chunks encrypted, and saves a new snapshot.' },
-      { label: 'Retention', detail: 'restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune removes what the policy no longer keeps and frees its space.' },
+      { label: 'The timer fires', detail: 'restic-backup.timer elapses at 02:30 (OnCalendar=*-*-* 02:30:00), and that starts restic-backup.service.' },
+      { label: 'The settings are loaded', detail: 'systemd reads /etc/restic/env (EnvironmentFile=). That file names the repository on bak01 and the password file.' },
+      { label: 'SSH to bak01', detail: 'restic starts ssh as root with /root/.ssh/id_ed25519. Two checks happen here: srv01 checks bak01\'s host key, and bak01 accepts the key from 10.0.20.10 for the user restic.' },
+      { label: 'Only new data is sent', detail: 'restic compares the files with the previous snapshot, uploads the few changed chunks encrypted, and saves a new snapshot.' },
+      { label: 'Retention is applied', detail: 'restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune removes what the policy no longer keeps and frees its space.' },
     ],
   },
   misconceptions: [
-    { myth: 'No failed jobs means the backups are fine.', truth: 'A job that never runs never fails: watch the age of the newest snapshot, and test restores.' },
-    { myth: 'RAID or an rsync mirror is a backup.', truth: 'They copy deletions and corruption within seconds; a backup keeps earlier points in time.' },
-    { myth: 'The backup server can read the backups, so the password is not critical.', truth: 'restic encrypts on the client: without the password nobody, including you, can restore.' },
-    { myth: 'In an emergency, restore everything over the live system.', truth: 'Restore to a separate place and copy back only what was lost, or newer work is overwritten.' },
+    { myth: 'If there are no failed jobs, the backups are fine.', truth: 'A job that never runs never fails. So watch the age of the newest snapshot as well, and test restores.' },
+    { myth: 'RAID or an rsync mirror counts as a backup.', truth: 'They copy deletions and corruption within seconds. A backup is different because it keeps earlier points in time.' },
+    { myth: 'The backup server can read the backups anyway, so the password isn\'t critical.', truth: 'restic encrypts on the client. Without the password nobody can restore, and that includes you.' },
+    { myth: 'In an emergency, you restore everything over the live system.', truth: 'Restore to a separate place and copy back only what was lost. Otherwise you overwrite newer work.' },
   ],
   checks: [
-    { q: 'What does an RPO of four hours require?', a: 'A backup (or replication) at least every four hours.' },
+    { q: 'What does an RPO of four hours require from you?', a: 'A backup (or replication) at least every four hours.' },
     { q: 'Which unit setting runs a missed backup after the machine was off?', a: 'Persistent=true in the timer.' },
-    { q: 'What frees disk space after restic forget?', a: 'prune (or forget --prune).' },
-    { q: 'How do you load /etc/restic/env so restic sees it?', a: 'set -a; . /etc/restic/env; set +a' },
+    { q: 'After restic forget, what frees the disk space?', a: 'prune (or forget --prune).' },
+    { q: 'How do you load /etc/restic/env so that restic sees it?', a: 'set -a; . /etc/restic/env; set +a' },
   ],
 };
 

@@ -224,44 +224,46 @@ export const KUBERNETES_LESSON: Lesson = {
   moduleId: 'E',
   title: 'Kubernetes (k3s) operation and troubleshooting',
   level: 'intermediate',
-  summary: 'How the API server, controllers, scheduler, kubelet, kube-proxy and CoreDNS turn a manifest into running pods behind a Service, and how to find why a pod is not Running and Ready or a Service answers nobody, from kubectl get and describe down to the node\'s NAT rules and routes.',
+  summary: `We'll follow how the API server, controllers, scheduler, kubelet, kube-proxy and CoreDNS turn a manifest into running pods behind a Service. Then you'll learn how to find out why a pod isn't Running and Ready, or why a Service answers nobody, working from kubectl get and describe all the way down to the node's NAT rules and routes.`,
   concepts: ['k8s.workloads', 'k8s.networking', 'docker.lifecycle', 'docker.networking', 'net.nat', 'dns.resolution', 'svc.systemd'],
 
   what: `
-With [Docker](#/lesson/docker/what) you started each container yourself on one host. **Kubernetes** (often written **k8s**) takes a description ("two copies of corp/inventory:1.4, with this configuration, reachable on port 30080") and decides which machine runs each copy.
+With [Docker](#/lesson/docker/what) you started each container yourself, on one host. **Kubernetes** (often written **k8s**) works differently. You give it a description ("two copies of corp/inventory:1.4, with this configuration, reachable on port 30080"), and it decides which machine runs each copy.
 
-The machines are called **nodes**. The lab has two, running **k3s**, a compact Kubernetes distribution packaged as a single program:
-- **kube01** runs the **control plane** (it stores the description and makes decisions) and also runs application containers.
-- **kube02** is a **worker** ("agent" in k3s): it only runs containers.
+Those machines are called **nodes**. The lab has two of them, and both run **k3s**, a compact Kubernetes distribution that's packaged as a single program:
+- **kube01** runs the **control plane**, which is the part that stores the description and makes the decisions. It also runs application containers.
+- **kube02** is a **worker** (k3s calls it an "agent"). It only runs containers.
 
 ### Problems it solves
-- **Updating without downtime.** A new version replaces the old copies a few at a time, continuing only while the new copies pass their health checks. A broken version stops the update while the old copies keep serving; one command rolls back.
-- **Configuration as files.** The application (copies, configuration, network entry point) is described in YAML files kept in git, so the cluster can be rebuilt from them.
+- **Updating without downtime.** A new version replaces the old copies a few at a time, and the update only continues while the new copies pass their health checks. So what happens with a broken version? The update stops, the old copies keep serving, and one command rolls it back.
+- **Configuration as files.** The whole application (its copies, its configuration, its network entry point) is described in YAML files that you keep in git. That means the cluster can be rebuilt from them.
 
 ### Desired state and controllers
-You store a **desired state** in the cluster's database through the **API server**. **Controllers** (small control loops) keep comparing it with what is running and fix any difference. A deleted or restarted pod is therefore rebuilt from the same description: to fix a broken pod, fix the **manifest**.
+You store a **desired state** in the cluster's database, and you do that through the **API server**. **Controllers** are small control loops. They keep comparing the desired state with what is actually running, and they fix any difference.
+
+Think about what that means for a pod you delete or restart. It gets rebuilt from the same description. So to fix a broken pod, you fix the **manifest**.
 
 :::practice
-Q: A colleague deletes a crashing pod of the inventory Deployment, and a new pod with a different name appears and crashes in the same way. Why?
+Q: A colleague deletes a crashing pod of the inventory Deployment. A new pod with a different name appears and crashes in the same way. Why?
 A: The Deployment's **desired state** still asks for that pod. Its ReplicaSet creates a replacement from the same pod template, with the same problem. Fix the template (the manifest), not the pod.
-Q: What do you change to run three copies of the application instead of two?
+Q: What do you change if you want to run three copies of the application instead of two?
 A: The desired state: \`replicas: 3\` in the Deployment (in the manifest, then \`kubectl apply\`), or \`kubectl scale deploy/inventory --replicas=3\`. The controllers create the extra pod.
 :::
 
 ### The pieces
-**Control plane** (inside \`k3s.service\` on kube01):
-- **API server** (port 6443): every client and component reads and writes objects through it; it checks each request (who you are, what you may do, whether the object is valid).
-- **Datastore**: stores the objects (etcd in most clusters; SQLite by default in k3s).
-- **Scheduler**: picks a node for each new pod, based on free resources and rules.
-- **Controller manager**: the control loops (Deployments, ReplicaSets, Endpoints, nodes …).
+Let's start with the **Control plane**, which lives inside \`k3s.service\` on kube01:
+- **API server** (port 6443): every client and every component reads and writes objects through it. It checks each request: who you are, what you may do, and whether the object is valid.
+- **Datastore**: this is where the objects are stored (etcd in most clusters; SQLite by default in k3s).
+- **Scheduler**: it picks a node for each new pod, based on free resources and rules.
+- **Controller manager**: it runs the control loops (Deployments, ReplicaSets, Endpoints, nodes …).
 
-**Every node** (inside \`k3s.service\` on kube01 and \`k3s-agent.service\` on kube02):
-- **kubelet**: starts the pods assigned to this node, runs their health checks, restarts crashed containers and reports back.
-- **Container runtime** (**containerd**, the runtime Docker also uses underneath): pulls images and runs containers.
-- **kube-proxy**: turns Services into NAT rules in the node's firewall (nftables in the lab).
-- **CNI plugin** (**flannel**): gives each pod an IP address and connects the pod networks of the nodes.
+Then there are the pieces that run on **Every node** (inside \`k3s.service\` on kube01 and \`k3s-agent.service\` on kube02):
+- **kubelet**: it starts the pods assigned to this node, runs their health checks, restarts crashed containers and reports back.
+- **Container runtime** (**containerd**, the runtime Docker also uses underneath): it pulls images and runs containers.
+- **kube-proxy**: it turns Services into NAT rules in the node's firewall (nftables in the lab).
+- **CNI plugin** (**flannel**): it gives each pod an IP address and connects the pod networks of the nodes to each other.
 
-**kubectl** is the command-line client. It only talks to the API server, never to a node directly.
+**kubectl** is the command-line client. It only ever talks to the API server, never to a node directly.
 
 :::practice
 Q: kubectl on ws01 says "The connection to the server kube01.corp.lab:6443 was refused", but the inventory application still answers in the browser. How is that possible?
@@ -271,12 +273,12 @@ A: The **scheduler** chooses the node; the **kubelet** on that node starts the c
 :::
 
 ### The objects you will use
-- **Pod**: one or more containers that share an IP address. Disposable: a replacement has a new name and IP.
-- **Deployment** → **ReplicaSet** → **Pods**: a Deployment holds the pod template and the number of copies. It creates one ReplicaSet per template version, which keeps that many pods running.
-- **Service**: a stable virtual IP, port and DNS name in front of the pods it **selects**. **Endpoints** list the pods currently behind it (only the Ready ones).
-- **ConfigMap** and **Secret**: configuration and passwords, given to pods as environment variables or files.
-- **Namespace**: a named group of objects (\`default\`, \`kube-system\` where CoreDNS runs). Names only need to be unique within a namespace.
-- **Labels and selectors**: labels are key=value tags (\`app=inventory\`); selectors pick objects by label. Services and Deployments find their pods only through labels.
+- **Pod**: one or more containers that share an IP address. Treat it as disposable: when a pod is replaced, the replacement has a new name and a new IP.
+- **Deployment** → **ReplicaSet** → **Pods**: a Deployment holds the pod template and the number of copies. It creates one ReplicaSet for each version of the template, and that ReplicaSet keeps that many pods running.
+- **Service**: a stable virtual IP, port and DNS name in front of the pods it **selects**. Its **Endpoints** list the pods that are currently behind it (only the Ready ones).
+- **ConfigMap** and **Secret**: configuration and passwords. They're given to pods as environment variables or as files.
+- **Namespace**: a named group of objects (\`default\`, and \`kube-system\` where CoreDNS runs). Names only need to be unique within a namespace.
+- **Labels and selectors**: labels are key=value tags (\`app=inventory\`), and selectors pick objects by label. This matters because Services and Deployments find their pods only through labels.
 
 :::practice
 Q: Which object makes sure that two inventory pods exist at all times: the Deployment, the ReplicaSet or the Service?
@@ -286,91 +288,91 @@ A: Through its **selector**: it picks every pod whose labels match (for example 
 :::
 
 ### How it connects to earlier lessons
-- A pod is a set of [containers](#/lesson/docker/internals) started by containerd, with namespaces and cgroups.
+- A pod is a set of [containers](#/lesson/docker/internals) started by containerd, with namespaces and cgroups, as you saw with Docker.
 - Each pod is attached by a veth pair to a [Linux bridge](#/lesson/netif/what) (\`cni0\`) on its node. The nodes route each other's pod subnets with ordinary routes.
-- A Service is [destination NAT](#/lesson/nat/what): kube-proxy writes DNAT rules into [nftables](#/lesson/nftables/what). Pods find Services through DNS.
+- A Service is [destination NAT](#/lesson/nat/what): kube-proxy writes DNAT rules into [nftables](#/lesson/nftables/what). And pods find Services through DNS.
 - k3s itself is a [systemd service](#/lesson/systemd/what) on each node.
 
 :::practice
-Q: A Service's ClusterIP 10.43.67.69 is on no interface of any machine. Which earlier-lesson mechanism makes connections to it work?
+Q: A Service's ClusterIP 10.43.67.69 isn't on any interface of any machine. Which mechanism from an earlier lesson makes connections to it work?
 A: **DNAT**: kube-proxy's nftables rules on each node rewrite the destination 10.43.67.69:80 to a pod's IP and port before routing.
 Q: How do you check whether k3s itself is running on kube02?
 A: Like any systemd service: \`systemctl status k3s-agent\` (on kube01 the unit is \`k3s\`), and \`journalctl -u k3s-agent\` for its messages.
 :::
 
 ### Where you meet it
-Internal platforms that host many small applications, CI/CD systems, vendor products delivered as "Helm charts", and every major cloud (Amazon EKS, Azure AKS, Google GKE).
+You'll find Kubernetes in internal platforms that host many small applications, in CI/CD systems, behind vendor products delivered as "Helm charts", and in every major cloud (Amazon EKS, Azure AKS, Google GKE).
 
 ### In the lab
-> The cluster: **k3s v1.30.6+k3s1** on **kube01** (10.0.20.90, server, sw01 port swp24) and **kube02** (10.0.20.91, agent, swp25), Debian 12, server VLAN 20, DNS names kube01.corp.lab and kube02.corp.lab. flannel **host-gw**: pod subnets **10.42.0.0/24** (kube01, \`cni0\` 10.42.0.1) and **10.42.1.0/24** (kube02); Services from **10.43.0.0/16** (\`kubernetes\` 10.43.0.1:443, CoreDNS \`kube-dns\` **10.43.0.10**). k3s's Traefik, ServiceLB, metrics-server and local-storage are disabled: no Ingress, no LoadBalancer IPs, no \`kubectl top\`, no persistent volumes.
+> The cluster is **k3s v1.30.6+k3s1** on **kube01** (10.0.20.90, server, sw01 port swp24) and **kube02** (10.0.20.91, agent, swp25). Both run Debian 12 in server VLAN 20, with the DNS names kube01.corp.lab and kube02.corp.lab. The network is flannel **host-gw**: the pod subnets are **10.42.0.0/24** (kube01, \`cni0\` 10.42.0.1) and **10.42.1.0/24** (kube02), and Services come from **10.43.0.0/16** (\`kubernetes\` 10.43.0.1:443, CoreDNS \`kube-dns\` **10.43.0.10**). k3s's Traefik, ServiceLB, metrics-server and local-storage are disabled. So there's no Ingress, no LoadBalancer IPs, no \`kubectl top\` and no persistent volumes.
 >
-> Root on kube01 uses kubectl directly (admin kubeconfig \`/etc/rancher/k3s/k3s.yaml\`, mode 0600); on **ws01**, alice has her own \`~/.kube/config\` for https://kube01.corp.lab:6443. Images: nginx:1.25, postgres:16, corp/inventory:1.4 (gunicorn on port 8000; needs DB_HOST, DB_USER, DB_PASSWORD; \`/health\` returns 200 when the database is reachable, 503 otherwise) and busybox:1.36 (sleep, echo, wget, nslookup, nc).
+> Root on kube01 uses kubectl directly (admin kubeconfig \`/etc/rancher/k3s/k3s.yaml\`, mode 0600). On **ws01**, alice has her own \`~/.kube/config\` for https://kube01.corp.lab:6443. The images are nginx:1.25, postgres:16, corp/inventory:1.4 (gunicorn on port 8000; it needs DB_HOST, DB_USER, DB_PASSWORD; \`/health\` returns 200 when the database is reachable, 503 otherwise) and busybox:1.36 (sleep, echo, wget, nslookup, nc).
 >
 > Simulated: the main \`kubectl\` commands (get, describe, logs, exec, apply, scale, set image, rollout, cordon, drain), \`crictl\`, scheduling (requests, nodeSelector, taints), image pulls, ConfigMaps and Secrets, crash back-off, OOM kills, probes, kube-proxy's nftables rules, CoreDNS, flannel routes. Not simulated: load balancing (a Service always uses its first Ready endpoint), kubectl edit, patch, port-forward and explain, NetworkPolicy, DaemonSets, Jobs, autoscaling, Helm.
 `,
 
   internals: `
 ### 1. From \`kubectl apply\` to a running pod
-\`kubectl apply -f inventory.yaml\` on kube01:
+Let's follow one command through the cluster and see which component does what. We run \`kubectl apply -f inventory.yaml\` on kube01:
 1. kubectl reads its kubeconfig (\`/etc/rancher/k3s/k3s.yaml\` for root on kube01), and sends the objects to the **API server** over HTTPS.
-2. The API server **authenticates** the client certificate, **authorises** the request (RBAC), **validates** the objects (fields, types, selector vs labels) and **stores** them. Nothing is stored if validation fails, so a typo cannot break what is running.
-3. The **Deployment controller** sees a new Deployment and creates a **ReplicaSet** named \`inventory-<hash>\`; the **ReplicaSet controller** creates two **pods** \`inventory-<hash>-<suffix>\`, still without a node (\`Pending\`).
-4. The **scheduler** picks a node for each pod (it spreads copies of one Deployment across nodes) and writes the choice into the pod.
-5. The **kubelet** on that node sees the pod: \`ContainerCreating\`. It pulls the image if it is missing, prepares environment variables and volumes from ConfigMaps and Secrets, has containerd create the pod's network namespace (an IP from the node's pod subnet) and start the container.
-6. The kubelet runs the **readiness probe**; when it succeeds the pod is \`1/1 Running\`, and the **endpoints controller** adds it to the Service's endpoints. kube-proxy on every node updates its rules.
+2. The API server **authenticates** the client certificate, **authorises** the request (RBAC), **validates** the objects (fields, types, selector vs labels) and then **stores** them. If validation fails, nothing is stored. That's why a typo can't break what is already running.
+3. The **Deployment controller** sees a new Deployment and creates a **ReplicaSet** named \`inventory-<hash>\`. The **ReplicaSet controller** then creates two **pods** \`inventory-<hash>-<suffix>\`. At this point they have no node yet (\`Pending\`).
+4. The **scheduler** picks a node for each pod (it spreads the copies of one Deployment across nodes) and writes its choice into the pod.
+5. The **kubelet** on that node sees the pod, and the status becomes \`ContainerCreating\`. It pulls the image if it's missing, and prepares the environment variables and volumes from ConfigMaps and Secrets. Then it has containerd create the pod's network namespace (with an IP from the node's pod subnet) and start the container.
+6. The kubelet runs the **readiness probe**. When it succeeds, the pod is \`1/1 Running\`, and the **endpoints controller** adds it to the Service's endpoints. kube-proxy on every node updates its rules.
 
 :::practice
 Q: \`kubectl apply\` fails with "strict decoding error: unknown field". Does the application keep running with its previous version?
 A: **Yes.** The API server validates before storing; a rejected object is not stored at all, so nothing changes in the cluster.
-Q: A pod shows \`Pending\` and its describe output has no "Scheduled" event. Which component has not done its job yet, and where do you read why?
+Q: A pod shows \`Pending\` and its describe output has no "Scheduled" event. Which component hasn't done its job yet, and where do you read why?
 A: The **scheduler**. Its reason is the **FailedScheduling** event in \`kubectl describe pod\` (for example "0/2 nodes are available: 2 Insufficient memory").
 :::
 
 ### 2. Labels and selectors
-Objects are tied together only by labels, never by names:
-- A **Deployment's** \`spec.selector.matchLabels\` must match \`spec.template.metadata.labels\`; otherwise the API server refuses it: \`selector\` does not match template \`labels\`.
-- A **Service's** \`spec.selector\` picks pods by label. If it matches nothing (\`app: inventry\`), the Service is created without complaint, but \`kubectl get ep\` shows \`<none>\` and every connection is refused.
-- Compare them with \`kubectl get svc NAME -o wide\` (SELECTOR column) and \`kubectl get pods --show-labels\`.
+Objects are tied together only by labels, never by names. Here's what that means for the two objects you'll use most:
+- A **Deployment's** \`spec.selector.matchLabels\` must match \`spec.template.metadata.labels\`. If it doesn't, the API server refuses the Deployment: \`selector\` does not match template \`labels\`.
+- A **Service's** \`spec.selector\` picks pods by label. What if it matches nothing (\`app: inventry\`)? The Service is created without complaint, but \`kubectl get ep\` shows \`<none>\` and every connection is refused.
+- To compare the two sides, use \`kubectl get svc NAME -o wide\` (look at the SELECTOR column) and \`kubectl get pods --show-labels\`.
 
 :::practice
-Q: Why does the API server reject a Deployment whose selector does not match its template labels, but accept a Service whose selector matches no pod?
+Q: Why does the API server reject a Deployment whose selector doesn't match its template labels, but accept a Service whose selector matches no pod?
 A: A Deployment that cannot select its own pods would create pods forever; that is always a mistake. A Service may legitimately be created before its pods exist, so an empty selection is allowed (and shows as endpoints \`<none>\`).
-Q: Which two commands show whether a Service's selector matches the pods' labels?
+Q: Which two commands show you whether a Service's selector matches the pods' labels?
 A: \`kubectl get svc NAME -o wide\` (the SELECTOR column) and \`kubectl get pods --show-labels\`.
 :::
 
 ### 3. Pod networking: cni0 and flannel
-Every pod gets its own IP address from its node's **pod subnet**: kube01 hands out 10.42.0.x, kube02 10.42.1.x. On each node the CNI plugin connects pods to the bridge **cni0** (10.42.0.1 on kube01) with a veth pair, exactly as Docker connects containers to docker0. Every pod can reach every other pod directly, without NAT, on its own IP.
+Every pod gets its own IP address, taken from its node's **pod subnet**: kube01 hands out 10.42.0.x, and kube02 hands out 10.42.1.x. On each node, the CNI plugin connects the pods to the bridge **cni0** (10.42.0.1 on kube01) with a veth pair. That's exactly how Docker connects containers to docker0. The result is that every pod can reach every other pod directly on its own IP, without NAT.
 
-To reach the other node's pods, flannel with the **host-gw** backend adds ordinary routes: kube01 has \`10.42.1.0/24 via 10.0.20.91 dev eth0\`, kube02 has \`10.42.0.0/24 via 10.0.20.90\`. This works only when the nodes share one Layer-2 network (as in VLAN 20). flannel's default **VXLAN** backend instead wraps pod traffic in UDP port 8472 so it can cross routers.
+That covers pods on the same node. How does a pod reach the other node's pods? flannel, with the **host-gw** backend, adds ordinary routes: kube01 has \`10.42.1.0/24 via 10.0.20.91 dev eth0\`, and kube02 has \`10.42.0.0/24 via 10.0.20.90\`. This only works when the nodes share one Layer-2 network (as they do in VLAN 20). flannel's default **VXLAN** backend takes a different approach: it wraps pod traffic in UDP port 8472 so that it can cross routers.
 
 :::practice
 Q: On kube01, \`ip route\` shows \`10.42.1.0/24 via 10.0.20.91 dev eth0\`. Which pods does this route reach, and who added it?
 A: The pods on **kube02** (its pod subnet 10.42.1.0/24). **flannel** (host-gw backend) added it.
-Q: A pod on kube01 at 10.42.0.5 connects to a pod on kube02 at 10.42.1.4. Is the source address translated?
+Q: A pod on kube01 at 10.42.0.5 connects to a pod on kube02 at 10.42.1.4. Is the source address translated on the way?
 A: **No.** Pod-to-pod traffic is routed with the pod IPs unchanged; Kubernetes requires that every pod can reach every pod without NAT.
 :::
 
 ### 4. Services, Endpoints and kube-proxy
-Pods are replaced all the time, so clients use a **Service** instead:
-- **ClusterIP** (the default type): a virtual IP from 10.43.0.0/16, reachable from pods and nodes. \`port\` is the Service's port, **\`targetPort\`** is the port the container listens on.
-- **NodePort**: additionally a port from **30000–32767** on **every** node's address. \`kube01.corp.lab:30080\` and \`kube02.corp.lab:30080\` both work, whichever node the pods run on.
+Pods are replaced all the time, and each replacement has a new IP. So clients don't talk to pods directly. They use a **Service** instead:
+- **ClusterIP** (the default type): a virtual IP from 10.43.0.0/16, reachable from pods and nodes. Two fields are easy to mix up here: \`port\` is the Service's own port, and **\`targetPort\`** is the port the container listens on.
+- **NodePort**: in addition to the ClusterIP, you get a port from **30000–32767** on **every** node's address. So \`kube01.corp.lab:30080\` and \`kube02.corp.lab:30080\` both work, whichever node the pods run on.
 - **LoadBalancer**: a NodePort plus an external address from a cloud or a load-balancer add-on (disabled in the lab).
-- **Endpoints**: the IP:targetPort of every **Ready** pod the selector matches. Not-Ready pods are left out.
+- **Endpoints**: the IP:targetPort of every **Ready** pod that the selector matches. Pods that aren't Ready are left out.
 
-**kube-proxy** on each node turns this into nftables rules (\`nft list table ip kube-proxy\`): \`ip daddr 10.43.67.69 tcp dport 80 dnat to 10.42.1.4:8000\` for the ClusterIP and \`ip daddr 10.0.20.90 tcp dport 30080 dnat to 10.42.1.4:8000\` for the NodePort. When a Service has **no endpoints**, kube-proxy writes a **reject** rule instead: clients get "connection refused" immediately.
+How does a virtual IP turn into real traffic? **kube-proxy** on each node turns all of this into nftables rules (\`nft list table ip kube-proxy\`). You'll see \`ip daddr 10.43.67.69 tcp dport 80 dnat to 10.42.1.4:8000\` for the ClusterIP and \`ip daddr 10.0.20.90 tcp dport 30080 dnat to 10.42.1.4:8000\` for the NodePort. When a Service has **no endpoints**, kube-proxy writes a **reject** rule instead, so clients get "connection refused" immediately.
 
-The request path for \`curl http://kube01.corp.lab:30080/health\` from ws01: kube01's eth0 → kube-proxy's **DNAT** to a Ready pod (perhaps 10.42.1.4:8000 on kube02) → kube01 routes 10.42.1.0/24 to 10.0.20.91 → kube02's **cni0** → the pod's veth → gunicorn on port 8000. (Real kube-proxy also source-NATs this traffic so the answer comes back through kube01, and chooses a random endpoint for each new connection; the lab always uses the first Ready one.)
+Now let's trace one request, \`curl http://kube01.corp.lab:30080/health\` from ws01. It goes: kube01's eth0 → kube-proxy's **DNAT** to a Ready pod (perhaps 10.42.1.4:8000 on kube02) → kube01 routes 10.42.1.0/24 to 10.0.20.91 → kube02's **cni0** → the pod's veth → gunicorn on port 8000. (Real kube-proxy also source-NATs this traffic so that the answer comes back through kube01, and it chooses a random endpoint for each new connection. The lab always uses the first Ready one.)
 
 :::practice
-Q: A NodePort Service's endpoints are \`<none>\`. What does a client connecting to the NodePort get, and why that and not a timeout?
+Q: A NodePort Service's endpoints are \`<none>\`. What does a client connecting to the NodePort get, and why does it get that and not a timeout?
 A: **Connection refused**: kube-proxy installs a **reject** rule for Services without endpoints, which answers immediately.
-Q: The endpoints are \`10.42.1.4:8080,10.42.0.3:8080\` but the application logs "Listening at: http://0.0.0.0:8000". What is wrong?
+Q: The endpoints are \`10.42.1.4:8080,10.42.0.3:8080\` but the application logs "Listening at: http://0.0.0.0:8000". What's wrong?
 A: The Service's **targetPort** is 8080; it must be **8000**, the port the container listens on. Traffic is DNATed to a port where nothing listens, so connections are refused although endpoints exist.
 :::
 
 ### 5. Cluster DNS
-**CoreDNS** runs as a Deployment in \`kube-system\` behind the Service \`kube-dns\` at **10.43.0.10**. Every Service gets a name \`SERVICE.NAMESPACE.svc.cluster.local\`. A pod's \`/etc/resolv.conf\` (written by the kubelet) is:
+**CoreDNS** runs as a Deployment in \`kube-system\`, behind the Service \`kube-dns\` at **10.43.0.10**. Every Service gets a name of the form \`SERVICE.NAMESPACE.svc.cluster.local\`. Here's a pod's \`/etc/resolv.conf\`, which the kubelet writes:
 
 \`\`\`
 search default.svc.cluster.local svc.cluster.local cluster.local corp.lab
@@ -378,9 +380,9 @@ nameserver 10.43.0.10
 options ndots:5
 \`\`\`
 
-so a pod in \`default\` finds the database simply as \`db\`, and a Service in another namespace as \`db.shop\`. Names CoreDNS does not own (\`ns1.corp.lab\`) are forwarded to the node's resolvers. **ndots:5** means a name with fewer than five dots is tried with each search suffix first, which is why one lookup can produce several queries.
+Look at the search line first. Because of it, a pod in \`default\` finds the database as plain \`db\`, and finds a Service in another namespace as \`db.shop\`. Names that CoreDNS doesn't own (\`ns1.corp.lab\`) are forwarded to the node's resolvers. Then there's **ndots:5**. It means a name with fewer than five dots is tried with each search suffix first, which is why one lookup can produce several queries.
 
-If CoreDNS has no Ready pod (scaled to 0, crashing), every name lookup from a pod times out (\`;; no servers could be reached\`) while connections to ClusterIPs and pod IPs still work. Applications that connect by name fail all at once.
+What if CoreDNS has no Ready pod (it's scaled to 0, or it's crashing)? Then every name lookup from a pod times out (\`;; no servers could be reached\`), while connections to ClusterIPs and pod IPs still work. Applications that connect by name fail all at once.
 
 :::practice
 Q: A pod in the namespace \`shop\` must reach the Service \`db\` in \`default\`. Which short name works?
@@ -390,10 +392,10 @@ A: **CoreDNS**: \`kubectl get deploy coredns -n kube-system\` (replicas, Ready) 
 :::
 
 ### 6. Probes: readiness and liveness
-The kubelet runs **probes** (an HTTP GET, a TCP connect or a command) against each container:
-- **readinessProbe**: "may this pod receive traffic now?" While it fails, the pod shows \`0/1 Running\` and is removed from the Service's endpoints. It is **not** restarted. The inventory probe \`httpGet /health port 8000\` fails with 503 while the database is unreachable, so users get "refused" instead of errors from a half-working pod.
-- **livenessProbe**: "is this container stuck?" After \`failureThreshold\` (default 3) failures in a row the kubelet kills and restarts the container: "Container web failed liveness probe, will be restarted".
-- Defaults: \`periodSeconds: 10\`, \`timeoutSeconds: 1\`, \`failureThreshold: 3\`. A liveness probe that is too strict, or that checks a dependency such as the database, turns a slow day into a restart storm.
+The kubelet runs **probes** against each container. A probe is an HTTP GET, a TCP connect or a command. There are two kinds, and they answer different questions:
+- **readinessProbe**: "may this pod receive traffic now?" While it fails, the pod shows \`0/1 Running\` and is removed from the Service's endpoints. It is **not** restarted. Take the inventory probe, \`httpGet /health port 8000\`. It fails with 503 while the database is unreachable, so users get "refused" instead of errors from a half-working pod.
+- **livenessProbe**: "is this container stuck?" After \`failureThreshold\` (default 3) failures in a row, the kubelet kills the container and restarts it: "Container web failed liveness probe, will be restarted".
+- The defaults are \`periodSeconds: 10\`, \`timeoutSeconds: 1\` and \`failureThreshold: 3\`. Be careful with liveness. A liveness probe that's too strict, or one that checks a dependency such as the database, turns a slow day into a restart storm.
 
 :::practice
 Q: The database is down for maintenance. Should the inventory pods' liveness probe check /health (which tests the database)?
@@ -403,59 +405,61 @@ A: **No.** It runs and answers, but the probe asks for a path it does not serve 
 :::
 
 ### 7. Resources, QoS and OOMKilled
-Each container can declare:
-- **requests** (\`cpu: 100m\`, \`memory: 128Mi\`): what the scheduler reserves on a node. A pod is placed only on a node where the requests still fit (in the lab each node has 2 CPUs and about 3.9 GiB). If none has room: \`Pending\`, FailedScheduling "0/2 nodes are available: 2 Insufficient memory".
-- **limits** (\`memory: 256Mi\`): enforced by cgroups at run time. Above the CPU limit the container is **throttled** (slow); above the memory limit the kernel **kills** it: Last State \`OOMKilled\`, Exit Code **137** (128 + SIGKILL), and the kubelet restarts it (CrashLoopBackOff if it keeps happening).
-- **QoS class** (shown by describe): **Guaranteed** (requests = limits for CPU and memory), **Burstable** (some requests or limits), **BestEffort** (none: first to be evicted when a node runs short of memory).
+Each container can declare two things, and they're used at different moments:
+- **requests** (\`cpu: 100m\`, \`memory: 128Mi\`): this is what the scheduler reserves on a node. A pod is placed only on a node where its requests still fit (in the lab, each node has 2 CPUs and about 3.9 GiB). If no node has room, the pod stays \`Pending\` with FailedScheduling "0/2 nodes are available: 2 Insufficient memory".
+- **limits** (\`memory: 256Mi\`): these are enforced by cgroups at run time. Above the CPU limit, the container is **throttled** (it gets slow). Above the memory limit, the kernel **kills** it. You'll see Last State \`OOMKilled\`, Exit Code **137** (128 + SIGKILL), and the kubelet restarts it (that becomes CrashLoopBackOff if it keeps happening).
+- **QoS class** (shown by describe) follows from what you declared: **Guaranteed** (requests = limits for CPU and memory), **Burstable** (some requests or limits), **BestEffort** (none at all: these pods are the first to be evicted when a node runs short of memory).
 
-\`100m\` CPU means 0.1 CPU ("millicores"); \`Mi\` and \`Gi\` are binary units (1Mi = 1024 × 1024 bytes).
+A note on the units. \`100m\` CPU means 0.1 CPU ("millicores"). \`Mi\` and \`Gi\` are binary units (1Mi = 1024 × 1024 bytes).
 
 :::practice
-Q: A pod is Pending with "0/2 nodes are available: 2 Insufficient memory". Its container requests 8Gi. Will raising its memory **limit** help?
+Q: A pod is Pending with "0/2 nodes are available: 2 Insufficient memory". Its container requests 8Gi. Will it help to raise its memory **limit**?
 A: **No.** The scheduler uses **requests**, not limits. Lower the request to what the application really needs (or add bigger nodes).
-Q: Describe shows Last State: Terminated, Reason: OOMKilled, Exit Code: 137, with \`limits: memory: 64Mi\`. What happened and what is the fix?
+Q: Describe shows Last State: Terminated, Reason: OOMKilled, Exit Code: 137, with \`limits: memory: 64Mi\`. What happened, and what's the fix?
 A: The process needed more than **64Mi**, so the kernel killed it (137 = 128 + 9, SIGKILL). Raise \`limits.memory\` (and the request) to the measured need, or fix the memory use.
 :::
 
 ### 8. Configuration: ConfigMaps and Secrets
-Pods get configuration from **ConfigMaps** (plain settings) and **Secrets** (passwords, keys), as environment variables (\`env\` with \`valueFrom\`, or \`envFrom\` for all keys) or as files in a volume. Both must exist **in the pod's namespace** before the container can start:
+Pods get their configuration from **ConfigMaps** (plain settings) and **Secrets** (passwords, keys). The values arrive either as environment variables (\`env\` with \`valueFrom\`, or \`envFrom\` for all keys) or as files in a volume. Either way, both objects must exist **in the pod's namespace** before the container can start. What you see when one is missing depends on how it's used:
 - Missing for environment variables → \`CreateContainerConfigError\`, event "Error: secret "inventory-db" not found".
 - Missing for a volume → \`ContainerCreating\` with **FailedMount**: MountVolume.SetUp failed for volume "conf" : configmap "nginx-conf" not found.
 
-The kubelet retries on its own: once you create the object, the pod starts. Environment variables are read **once**, at container start: after changing a ConfigMap, run \`kubectl rollout restart\`.
+You don't have to restart anything to recover. The kubelet retries on its own, so once you create the object, the pod starts. One thing does need action, though. Environment variables are read **once**, at container start. So after you change a ConfigMap, run \`kubectl rollout restart\`.
 
-**Secrets are not encrypted by default.** Their values are only **base64-encoded** (\`czNjcmV0\` is "s3cret"). Anyone allowed to read Secrets in a namespace can read the passwords, and they sit in the datastore in clear form unless encryption at rest is enabled (k3s: \`secrets-encryption: true\`). Restrict access with RBAC and keep Secret values out of git.
+**Secrets are not encrypted by default.** Their values are only **base64-encoded** (\`czNjcmV0\` is "s3cret"). So anyone who is allowed to read Secrets in a namespace can read the passwords. They also sit in the datastore in clear form unless encryption at rest is enabled (k3s: \`secrets-encryption: true\`). That's why you restrict access with RBAC and keep Secret values out of git.
 
 :::practice
 Q: \`kubectl get secret inventory-db -o yaml\` shows \`password: czNjcmV0\`. Is that encrypted?
 A: **No**, it is only **base64-encoded** ("s3cret"). Anyone who may read Secrets in that namespace can decode it.
-Q: You created the missing Secret \`inventory-db\` while the pods showed CreateContainerConfigError. Do you have to delete the pods?
+Q: You created the missing Secret \`inventory-db\` while the pods showed CreateContainerConfigError. Do you have to delete the pods now?
 A: **No.** The kubelet keeps retrying; the pods start by themselves once the Secret exists in their namespace.
 :::
 
 ### 9. Rollouts and rollbacks
-Changing a Deployment's pod template (image, environment, probes, resources) starts a **rolling update**: a new ReplicaSet is scaled up while the old one is scaled down, within **maxSurge** (extra pods allowed, default 25 %, rounded up) and **maxUnavailable** (missing pods allowed, default 25 %, rounded down). With 2 replicas that is one extra pod and none missing: old pods are removed only when new ones are Ready.
+When you change a Deployment's pod template (image, environment, probes, resources), that starts a **rolling update**. A new ReplicaSet is scaled up while the old one is scaled down. Two settings keep this within bounds: **maxSurge** (extra pods allowed, default 25 %, rounded up) and **maxUnavailable** (missing pods allowed, default 25 %, rounded down). Let's work that out for 2 replicas: one extra pod, and none missing. So old pods are removed only when new ones are Ready.
 
-If the new pods never become Ready (\`ImagePullBackOff\` for a tag that does not exist, a crash, a failing readiness probe), the rollout **stalls** and the old pods keep serving. \`kubectl rollout status\` waits and finally reports "exceeded its progress deadline" (\`progressDeadlineSeconds\`, 600 s). Kubernetes does **not** roll back by itself: \`kubectl rollout undo deploy/inventory\` brings back the previous template as a new revision (\`kubectl rollout history\`).
+And if the new pods never become Ready (\`ImagePullBackOff\` for a tag that doesn't exist, a crash, a failing readiness probe)? Then the rollout **stalls**, and the old pods keep serving. \`kubectl rollout status\` waits and finally reports "exceeded its progress deadline" (\`progressDeadlineSeconds\`, 600 s).
+
+Kubernetes does **not** roll back by itself. You do that: \`kubectl rollout undo deploy/inventory\` brings back the previous template as a new revision (you can see the revisions with \`kubectl rollout history\`).
 
 :::practice
 Q: After \`kubectl set image deploy/inventory inventory=corp/inventory:1.5\`, one new pod shows ImagePullBackOff and both old pods are still 1/1 Running. Are users affected?
 A: **Not yet.** The rollout stalls at the first new pod; maxUnavailable keeps the old pods serving. Undo the rollout or correct the tag.
-Q: Does \`kubectl rollout undo\` also restore the ConfigMap you changed at the same time?
+Q: Does \`kubectl rollout undo\` also restore the ConfigMap that you changed at the same time?
 A: **No.** It restores only the Deployment's pod template. ConfigMaps, Secrets and data must be reverted separately.
 :::
 
 ### 10. Scheduling, nodes, cordon and drain
-The scheduler filters nodes (enough free **requests**, matching **nodeSelector**/affinity, no **taint** the pod does not tolerate, not **cordoned**, Ready) and then prefers spreading copies across nodes. Each refusal appears in the FailedScheduling event, for example "2 node(s) didn't match Pod's node affinity/selector".
+The scheduler works in two passes. First it filters the nodes: a node needs enough free **requests**, a matching **nodeSelector**/affinity, no **taint** the pod does not tolerate, and it must be not **cordoned** and Ready. Then, among the nodes that are left, it prefers spreading copies across nodes. Each refusal shows up in the FailedScheduling event, for example "2 node(s) didn't match Pod's node affinity/selector".
 
-The kubelet reports to the API server every few seconds. If it stops (k3s-agent stopped, node off), the node becomes **NotReady**; after about five minutes its pods are evicted and recreated on the other node.
+How does the cluster know a node is alive? The kubelet reports to the API server every few seconds. If it stops (k3s-agent stopped, node off), the node becomes **NotReady**. After about five minutes its pods are evicted and recreated on the other node.
 
-For maintenance you do it on purpose: \`kubectl cordon kube02\` (no new pods: \`Ready,SchedulingDisabled\`), \`kubectl drain kube02\` (cordon and evict its pods, so they are recreated on kube01), patch and reboot, then \`kubectl uncordon kube02\`. A Deployment with one replica (like the lab's database) is down while its pod moves.
+For maintenance, you do the same thing on purpose, in this order: \`kubectl cordon kube02\` (no new pods: \`Ready,SchedulingDisabled\`), \`kubectl drain kube02\` (cordon and evict its pods, so they're recreated on kube01), patch and reboot, then \`kubectl uncordon kube02\`. Keep one consequence in mind: a Deployment with one replica (like the lab's database) is down while its pod moves.
 
 :::practice
-Q: You must reboot kube02 for a kernel update. Which commands come before and after the reboot?
+Q: You must reboot kube02 for a kernel update. Which commands do you run before and after the reboot?
 A: Before: \`kubectl drain kube02\` (cordon and evict the pods). After it is back and Ready: \`kubectl uncordon kube02\`.
-Q: \`kubectl get nodes\` shows kube02 as \`NotReady\`. What is the first thing to check on kube02?
+Q: \`kubectl get nodes\` shows kube02 as \`NotReady\`. What's the first thing to check on kube02?
 A: Whether the agent runs: \`systemctl status k3s-agent\` and \`journalctl -u k3s-agent\`. NotReady means its kubelet stopped reporting.
 :::
 `,
@@ -506,18 +510,20 @@ A: Whether the agent runs: \`systemctl status k3s-agent\` and \`journalctl -u k3
   ],
 
   configIntro: `
-Kubernetes configuration lives at three levels, and each takes effect at a different moment:
-- **The nodes** (\`/etc/rancher/k3s/config.yaml\`, the systemd units): read when k3s or k3s-agent starts. Changes need \`systemctl restart k3s\`.
-- **The client** (\`~/.kube/config\`, or \`/etc/rancher/k3s/k3s.yaml\` for root on kube01): read by every kubectl command. It decides which cluster, which user and which namespace you work with.
-- **The objects** (manifests such as \`inventory.yaml\`): stored by the API server when you \`kubectl apply\`, and acted on by the controllers within seconds. A changed pod template replaces the pods; a changed ConfigMap reaches environment variables only when the pods restart.
+Kubernetes configuration lives at three levels, and each one takes effect at a different moment:
+- **The nodes** (\`/etc/rancher/k3s/config.yaml\`, the systemd units): these are read when k3s or k3s-agent starts. So changes need \`systemctl restart k3s\`.
+- **The client** (\`~/.kube/config\`, or \`/etc/rancher/k3s/k3s.yaml\` for root on kube01): this is read by every kubectl command. It decides which cluster, which user and which namespace you're working with.
+- **The objects** (manifests such as \`inventory.yaml\`): these are stored by the API server when you \`kubectl apply\`, and the controllers act on them within seconds. A changed pod template replaces the pods. A changed ConfigMap reaches environment variables only when the pods restart.
 
 ### Manifests are the source of truth
-Keep every object in a YAML file (in git) and change it there, then \`kubectl apply -f\`. \`kubectl get deploy inventory -o yaml\` shows what is stored, including the fields Kubernetes added (defaults, status). Commands such as \`kubectl scale\` and \`kubectl set image\` change the stored object but not your file: the next apply of the file sets it back. Use them for emergencies, then update the file.
+Keep every object in a YAML file (in git), change it there, and then \`kubectl apply -f\`. If you want to see what is stored, \`kubectl get deploy inventory -o yaml\` shows it, including the fields Kubernetes added (defaults, status).
+
+What about commands such as \`kubectl scale\` and \`kubectl set image\`? They change the stored object, but they don't change your file. So the next apply of the file sets it back. Use them for emergencies, and then update the file.
 
 :::practice
 Q: Someone ran \`kubectl scale deploy/inventory --replicas=4\` during a busy day. The next morning a colleague runs \`kubectl apply -f inventory.yaml\` (which says \`replicas: 2\`). How many pods are there now?
 A: **Two.** apply sets the stored object to what the file says. Change the file if four should stay.
-Q: You changed \`flannel-backend\` in /etc/rancher/k3s/config.yaml. When does it take effect?
+Q: You changed \`flannel-backend\` in /etc/rancher/k3s/config.yaml. When does the change take effect?
 A: Only when k3s restarts (\`systemctl restart k3s\`), and some options (the network backend, cluster-cidr, service-cidr) are not meant to change on an existing cluster at all.
 :::
 `,
@@ -577,60 +583,60 @@ A: Only when k3s restarts (\`systemctl restart k3s\`), and some options (the net
 
   operateIntro: `
 ### Change through the manifest, watch the rollout
-1. Edit the manifest (image tag, environment, probe, resources) and keep the old version (git).
-2. \`kubectl apply -f inventory.yaml\`: the API server validates before storing.
-3. \`kubectl rollout status deploy/inventory\` and \`kubectl get pods\`: new pods must become Ready.
-4. If they do not: \`kubectl describe pod\` and \`kubectl logs --previous\` for the reason, then \`kubectl rollout undo deploy/inventory\` and correct the file.
+1. Edit the manifest (image tag, environment, probe, resources), and keep the old version (git) so you can go back to it.
+2. Run \`kubectl apply -f inventory.yaml\`. The API server validates before it stores anything.
+3. Watch with \`kubectl rollout status deploy/inventory\` and \`kubectl get pods\`. The new pods must become Ready.
+4. If they don't: use \`kubectl describe pod\` and \`kubectl logs --previous\` to find the reason, then run \`kubectl rollout undo deploy/inventory\` and correct the file.
 
-Prefer the narrowest action: restart one Deployment (\`kubectl rollout restart\`) rather than k3s, and drain one node rather than stopping the cluster. Before deleting anything, check where you are: \`kubectl config current-context\` and the namespace.
+When you have a choice, prefer the narrowest action. Restart one Deployment (\`kubectl rollout restart\`) rather than k3s, and drain one node rather than stopping the cluster. And before you delete anything, check where you are: \`kubectl config current-context\` and the namespace.
 
 :::practice
 Q: A new image passes \`kubectl apply\` but its pods stay 0/1. What do you run to go back while you investigate?
 A: \`kubectl rollout undo deploy/inventory\` (then \`kubectl rollout status\` to confirm), and correct the manifest so the next apply does not bring the broken version back.
-Q: Why is \`systemctl restart k3s\` the wrong reaction to one application's crashing pods?
+Q: Why is \`systemctl restart k3s\` the wrong reaction when one application's pods are crashing?
 A: It restarts the control plane (and kube01's kubelet) for everyone and does not change the pods' description, so the pods crash again. Find the cause with describe and logs and fix the manifest.
 :::
 
 ### Node maintenance
-Before patching or rebooting a node, move its pods: \`kubectl drain kube02\` evicts them (they are recreated on kube01) and cordons the node. Check that everything is Running elsewhere, do the work, wait for \`Ready\`, then \`kubectl uncordon kube02\`. Pods do not move back on their own; they spread again at the next rollout.
+Before you patch or reboot a node, move its pods off it. \`kubectl drain kube02\` evicts them (they're recreated on kube01) and cordons the node. Check that everything is Running elsewhere, do the work, wait for \`Ready\`, and then run \`kubectl uncordon kube02\`. Don't expect the pods to move back on their own. They spread again at the next rollout.
 
-Restarting **k3s** on kube01 interrupts the API for some seconds but leaves running containers alone. Stopping **k3s-agent** on a node makes it NotReady; its pods keep running until Kubernetes evicts them after about five minutes.
+What about the k3s services themselves? Restarting **k3s** on kube01 interrupts the API for some seconds, but it leaves running containers alone. Stopping **k3s-agent** on a node makes that node NotReady. Its pods keep running until Kubernetes evicts them after about five minutes.
 
 :::practice
 Q: After maintenance, \`kubectl get nodes\` shows \`kube02   Ready,SchedulingDisabled\`. What was forgotten?
 A: \`kubectl uncordon kube02\`. The node is healthy but still cordoned, so no new pods are placed on it.
-Q: \`kubectl drain kube02\` stops with "cannot delete Pods declare no controller". What does that mean?
+Q: \`kubectl drain kube02\` stops with "cannot delete Pods declare no controller". What does that tell you?
 A: Some pods on kube02 were created directly (\`kubectl run\`), with no Deployment to recreate them. Draining would lose them: delete or recreate them under a Deployment, or use \`--force\` if losing them is acceptable.
 :::
 `,
 
   troubleshootingIntro: `
 ### Work from the object outwards
-Kubernetes already records most answers; the skill is to read them in a fixed order and stop at the first check that fails:
+Kubernetes already records most of the answers for you. The skill is to read them in a fixed order, and to stop at the first check that fails:
 
-1. **Cluster access and nodes.** \`kubectl get nodes\`. "connection refused" → the API server (k3s on kube01). NotReady → that node's agent.
-2. **Pod status.** \`kubectl get pods -o wide\`: Pending, ContainerCreating, CreateContainerConfigError, ImagePullBackOff, CrashLoopBackOff, 0/1 Running, each points at a different stage.
-3. **Events.** \`kubectl describe pod\` (bottom section): FailedScheduling, Failed (missing ConfigMap/Secret, image pull), FailedMount, Unhealthy (probes), BackOff; Last State with Reason and Exit Code.
+1. **Cluster access and nodes.** Run \`kubectl get nodes\`. If you get "connection refused" → look at the API server (k3s on kube01). If a node is NotReady → look at that node's agent.
+2. **Pod status.** \`kubectl get pods -o wide\` shows one of: Pending, ContainerCreating, CreateContainerConfigError, ImagePullBackOff, CrashLoopBackOff, 0/1 Running. Each one points at a different stage.
+3. **Events.** \`kubectl describe pod\` (the bottom section) lists them: FailedScheduling, Failed (missing ConfigMap/Secret, image pull), FailedMount, Unhealthy (probes), BackOff. It also shows Last State with Reason and Exit Code.
 4. **The application's output.** \`kubectl logs\`, and \`--previous\` for a container that crashed.
-5. **Inside the pod.** \`kubectl exec … -- nslookup / wget / nc / cat /etc/resolv.conf\` (a busybox debug pod has the tools).
-6. **The Service.** \`kubectl get ep\`: \`<none>\` (selector or readiness), or the wrong port (targetPort).
+5. **Inside the pod.** \`kubectl exec … -- nslookup / wget / nc / cat /etc/resolv.conf\` (a busybox debug pod has these tools).
+6. **The Service.** \`kubectl get ep\` shows either \`<none>\` (a selector or readiness problem), or the wrong port (targetPort).
 7. **The node.** \`nft list table ip kube-proxy\` (dnat or reject), \`ip route\` (flannel), \`systemctl status k3s-agent\`, \`journalctl -u k3s-agent\`.
 
 :::practice
-Q: Pods are 1/1 Running, but \`curl http://kube01.corp.lab:30080/\` from ws01 is refused. Which step comes next?
+Q: Pods are 1/1 Running, but \`curl http://kube01.corp.lab:30080/\` from ws01 is refused. Which step do you go to next?
 A: The **Service**: \`kubectl get ep inventory\`. Running and Ready pods with endpoints \`<none>\` mean the selector does not match; endpoints on the wrong port mean the targetPort is wrong.
 Q: \`kubectl logs mypod\` says the container "is waiting to start: CrashLoopBackOff". How do you see why it crashed?
 A: \`kubectl logs mypod --previous\` (the output of the last terminated container), and \`kubectl describe pod mypod\` for Last State (Reason, Exit Code).
 :::
 
 ### Reading pod status
-- **Pending**: no node yet. The scheduler's reason is in the FailedScheduling event ("0/2 nodes are available: 2 Insufficient cpu", "didn't match Pod's node affinity/selector").
-- **ContainerCreating** (more than a few seconds): pulling a large image, or a volume cannot be mounted (FailedMount).
-- **CreateContainerConfigError**: a ConfigMap, Secret or key used for environment variables is missing.
-- **ErrImagePull / ImagePullBackOff**: the image cannot be pulled; describe shows the registry's message ("not found").
-- **CrashLoopBackOff**: the container exits again and again; RESTARTS "2 (6s ago)" grows, the wait between attempts doubles from 10 seconds up to 5 minutes.
-- **0/1 Running**: the process runs, the readiness probe fails; no traffic.
-- **Exit Code 137 with OOMKilled**: memory limit. **Exit Code 1**: the application reported an error.
+- **Pending**: the pod has no node yet. The scheduler's reason is in the FailedScheduling event ("0/2 nodes are available: 2 Insufficient cpu", "didn't match Pod's node affinity/selector").
+- **ContainerCreating** (for more than a few seconds): either a large image is being pulled, or a volume can't be mounted (FailedMount).
+- **CreateContainerConfigError**: a ConfigMap, Secret or key that's used for environment variables is missing.
+- **ErrImagePull / ImagePullBackOff**: the image can't be pulled. describe shows the registry's message ("not found").
+- **CrashLoopBackOff**: the container exits again and again. RESTARTS "2 (6s ago)" grows, and the wait between attempts doubles from 10 seconds up to 5 minutes.
+- **0/1 Running**: the process runs, but the readiness probe fails, so the pod gets no traffic.
+- **Exit Code 137 with OOMKilled**: the container hit its memory limit. **Exit Code 1**: the application itself reported an error.
 
 :::practice
 Q: RESTARTS shows "5 (2m ago)" and STATUS CrashLoopBackOff. Why does nothing seem to happen for minutes at a time?
@@ -640,12 +646,14 @@ A: Create the ConfigMap \`nginx-conf\` in the pod's namespace (or correct the na
 :::
 
 ### Workaround versus fix
-Some actions make the symptom go away without fixing anything: deleting the pod (the controller recreates it identically), restarting k3s, raising every limit, making /etc/rancher/k3s/k3s.yaml readable for everyone, removing the readiness probe so the Service gets endpoints, or exposing a pod with a new Service instead of correcting the old selector. The fix is the specific field that is wrong, changed in the manifest and applied: the selector, targetPort, probe path, image tag, request or limit, or the missing ConfigMap or Secret.
+Some actions make the symptom go away without fixing anything. Here are the usual ones: deleting the pod (the controller recreates it identically), restarting k3s, raising every limit, making /etc/rancher/k3s/k3s.yaml readable for everyone, removing the readiness probe so the Service gets endpoints, or exposing a pod with a new Service instead of correcting the old selector.
+
+So what does a fix look like? It's the specific field that is wrong, changed in the manifest and applied: the selector, targetPort, probe path, image tag, request or limit, or the missing ConfigMap or Secret.
 
 :::practice
 Q: Removing the readiness probe makes the Service get endpoints again. Why is that a workaround and not a fix?
 A: The probe was reporting a real problem (wrong path, or the application cannot reach its database). Without it, users are sent to pods that cannot serve them, and broken rollouts are no longer stopped.
-Q: alice cannot use kubectl on kube01 because /etc/rancher/k3s/k3s.yaml is 0600. Why not chmod it 644?
+Q: alice can't use kubectl on kube01 because /etc/rancher/k3s/k3s.yaml is 0600. Why not chmod it 644?
 A: That file is **cluster-admin**: 644 gives every local user full control of the cluster. Give alice her own kubeconfig (as on ws01) with the rights she needs.
 :::
 `,
@@ -692,69 +700,69 @@ A: That file is **cluster-admin**: 644 gives every local user full control of th
 // --- Primer -------------------------------------------------------------------------
 
 export const KUBERNETES_PRIMER: Primer = {
-  oneLiner: '**Kubernetes** runs containers on a group of machines from a written description: you say what should run, and it keeps it running, restarts what fails, replaces versions gradually, and gives each application one stable address.',
+  oneLiner: '**Kubernetes** runs containers on a group of machines from a written description. You say what should run, and it keeps it running: it restarts what fails, replaces versions gradually, and gives each application one stable address.',
   analogy: `
-A restaurant kitchen with an order board. The **order board** (the API server) shows what should be on the pass at all times: "two portions of inventory, made to this recipe". The **head chef** (the controllers) keeps comparing the board with the pass and has another portion made whenever one is missing or spoilt. The **expediter** (the scheduler) decides which **cooking station** (node) makes it, depending on free burners (CPU and memory requests). The **station cook** (the kubelet) cooks it with the station's equipment (containerd) and tastes it before it goes out (the readiness probe).
+Picture a restaurant kitchen with an order board. The **order board** (the API server) shows what should be on the pass at all times, for example "two portions of inventory, made to this recipe". The **head chef** (the controllers) keeps comparing the board with the pass, and whenever a portion is missing or spoilt, has another one made. The **expediter** (the scheduler) decides which **cooking station** (node) makes it, depending on how many burners are free (CPU and memory requests). The **station cook** (the kubelet) cooks it with the station's equipment (containerd) and tastes it before it goes out (the readiness probe).
 
-Guests never talk to a cook: they order at **counter 30080** (a Service), which hands them any portion that passed tasting. If a station closes, its portions are made again at the other one.
+Guests never talk to a cook. They order at **counter 30080** (a Service), and the counter hands them any portion that passed tasting. If a station closes, its portions are made again at the other one.
 
-Where the comparison stops: the head chef never fixes the recipe. A recipe that burns every time is cooked again and again (CrashLoopBackOff) until someone corrects the order on the board (the manifest).`,
+Here's where the comparison stops: the head chef never fixes the recipe. If a recipe burns every time, it's cooked again and again (CrashLoopBackOff) until someone corrects the order on the board (the manifest).`,
   ideas: [
     {
       title: 'Desired state',
-      explain: 'You store a description in the cluster; controllers make reality match it, again and again. You fix problems by changing the description, not the running containers.',
-      example: '`kubectl apply -f inventory.yaml` stores "Deployment inventory, replicas: 2". Delete one of its pods and a new one appears within seconds.',
+      explain: 'You store a description in the cluster, and controllers make reality match it, again and again. So when something\'s wrong, you fix it by changing the description, not the running containers.',
+      example: 'Running `kubectl apply -f inventory.yaml` stores "Deployment inventory, replicas: 2". Delete one of its pods and a new one appears within seconds, because the controller sees one pod missing.',
     },
     {
       title: 'Pods, ReplicaSets and Deployments',
-      explain: 'A pod is one or more containers with one IP. A Deployment keeps N identical pods through a ReplicaSet and replaces them gradually when the template changes.',
-      example: '`kubectl get deploy,rs,pods` on kube01 shows deployment.apps/inventory 2/2, replicaset.apps/inventory-lrhb8fpb8 and two pods inventory-lrhb8fpb8-…, one on kube01 (10.42.0.3) and one on kube02 (10.42.1.3).',
+      explain: 'A pod is one or more containers with one IP. A Deployment keeps N identical pods running through a ReplicaSet, and when you change the template, it replaces them gradually.',
+      example: 'Run `kubectl get deploy,rs,pods` on kube01 and you\'ll see all three levels: deployment.apps/inventory 2/2, replicaset.apps/inventory-lrhb8fpb8, and two pods named inventory-lrhb8fpb8-…, one on kube01 (10.42.0.3) and one on kube02 (10.42.1.3).',
     },
     {
       title: 'Labels, Services and Endpoints',
-      explain: 'A Service is a stable address in front of the pods its selector matches. Only Ready pods become its endpoints, and kube-proxy NATs connections to them.',
-      example: '`kubectl get ep inventory` shows `10.42.1.3:8000,10.42.0.3:8000`; `curl http://kube01.corp.lab:30080/health` from ws01 reaches one of them. A selector typo shows `<none>` and the connection is refused.',
+      explain: 'A Service is a stable address that sits in front of the pods its selector matches. Only Ready pods become its endpoints, and kube-proxy NATs connections to them.',
+      example: '`kubectl get ep inventory` shows `10.42.1.3:8000,10.42.0.3:8000`, and `curl http://kube01.corp.lab:30080/health` from ws01 reaches one of them. If the selector has a typo, the endpoints show `<none>` and the connection is refused.',
     },
     {
       title: 'Probes',
-      explain: 'The kubelet checks each container: readiness decides whether it gets traffic, liveness whether it must be restarted.',
-      example: 'With the database scaled to 0, the inventory pods show `0/1 Running` and describe says `Readiness probe failed: HTTP probe failed with statuscode: 503`; the Service has no endpoints until the database is back.',
+      explain: 'The kubelet checks each container with probes. Readiness decides whether the container gets traffic, and liveness decides whether it has to be restarted.',
+      example: 'Scale the database to 0 and look at the inventory pods. They show `0/1 Running`, and describe says `Readiness probe failed: HTTP probe failed with statuscode: 503`. The Service has no endpoints until the database is back.',
     },
     {
       title: 'Configuration, Secrets and resources',
-      explain: 'ConfigMaps and Secrets feed settings and passwords to pods; requests reserve CPU and memory on a node, limits cap them.',
-      example: 'Without the Secret inventory-db the pods show `CreateContainerConfigError`; with `limits: memory: 64Mi` corp/inventory is OOMKilled (exit 137) because it needs about 120Mi.',
+      explain: 'ConfigMaps and Secrets feed settings and passwords to pods. Resources come in two parts: requests reserve CPU and memory on a node, and limits cap them.',
+      example: 'If the Secret inventory-db is missing, the pods show `CreateContainerConfigError`. And with `limits: memory: 64Mi`, corp/inventory is OOMKilled (exit 137), because it needs about 120Mi.',
     },
     {
       title: 'Cluster DNS',
-      explain: 'CoreDNS gives every Service a name; pods search their own namespace first, so a short name like `db` works.',
-      example: '`kubectl exec dbg -- nslookup inventory` answers `inventory.default.svc.cluster.local` → 10.43.67.69 from the DNS server 10.43.0.10.',
+      explain: 'CoreDNS gives every Service a name. Pods search their own namespace first, which is why a short name like `db` works.',
+      example: 'Ask from inside a pod with `kubectl exec dbg -- nslookup inventory`. The DNS server 10.43.0.10 answers `inventory.default.svc.cluster.local` → 10.43.67.69.',
     },
   ],
   walkthrough: {
     title: 'From kubectl apply to a page served through the Service',
-    intro: 'As root on kube01, after creating the ConfigMap, the Secret and the db Deployment.',
+    intro: 'We\'ll work as root on kube01. The ConfigMap, the Secret and the db Deployment have already been created.',
     steps: [
-      { label: 'Stored', detail: 'kubectl sends the two objects to the API server, which checks and stores them.', show: '$ kubectl apply -f inventory.yaml\ndeployment.apps/inventory created\nservice/inventory created' },
-      { label: 'Pods created and placed', detail: 'The Deployment controller creates a ReplicaSet, which creates two pods; the scheduler puts one on each node.', show: '$ kubectl get pods -o wide\ninventory-lrhb8fpb8-ddbx7   0/1   ContainerCreating   0   1s   <none>   kube02\ninventory-lrhb8fpb8-rw52l   0/1   ContainerCreating   0   1s   <none>   kube01' },
-      { label: 'Started and Ready', detail: 'Each kubelet starts the container with DB_HOST, DB_USER (ConfigMap) and DB_PASSWORD (Secret). gunicorn connects to the database, /health returns 200, the readiness probe passes.', show: '$ kubectl rollout status deploy/inventory\ndeployment "inventory" successfully rolled out' },
-      { label: 'Endpoints', detail: 'The endpoints controller lists the two Ready pods behind the Service; kube-proxy writes DNAT rules on both nodes.', show: '$ kubectl get ep inventory\nNAME        ENDPOINTS                       AGE\ninventory   10.42.1.3:8000,10.42.0.3:8000   24s' },
-      { label: 'Served', detail: 'From ws01, kube01:30080 is DNATed to a pod (perhaps on kube02, reached through flannel\'s route), which answers.', show: '$ curl -s http://kube01.corp.lab:30080/health\n{"status":"ok","database":"ok"}' },
+      { label: 'Stored', detail: 'kubectl sends the two objects to the API server. The API server checks them and stores them. Nothing has been started yet.', show: '$ kubectl apply -f inventory.yaml\ndeployment.apps/inventory created\nservice/inventory created' },
+      { label: 'Pods created and placed', detail: 'The Deployment controller creates a ReplicaSet, and the ReplicaSet creates two pods. The scheduler then puts one on each node, where they show ContainerCreating.', show: '$ kubectl get pods -o wide\ninventory-lrhb8fpb8-ddbx7   0/1   ContainerCreating   0   1s   <none>   kube02\ninventory-lrhb8fpb8-rw52l   0/1   ContainerCreating   0   1s   <none>   kube01' },
+      { label: 'Started and Ready', detail: 'Each kubelet starts the container with DB_HOST, DB_USER (from the ConfigMap) and DB_PASSWORD (from the Secret). gunicorn connects to the database, /health returns 200, and so the readiness probe passes.', show: '$ kubectl rollout status deploy/inventory\ndeployment "inventory" successfully rolled out' },
+      { label: 'Endpoints', detail: 'Now that the pods are Ready, the endpoints controller lists the two of them behind the Service, and kube-proxy writes DNAT rules on both nodes.', show: '$ kubectl get ep inventory\nNAME        ENDPOINTS                       AGE\ninventory   10.42.1.3:8000,10.42.0.3:8000   24s' },
+      { label: 'Served', detail: 'From ws01, kube01:30080 is DNATed to a pod. That pod may be on kube02, reached through flannel\'s route, and it answers.', show: '$ curl -s http://kube01.corp.lab:30080/health\n{"status":"ok","database":"ok"}' },
     ],
   },
   misconceptions: [
-    { myth: 'Deleting a broken pod fixes it.', truth: 'Its controller recreates it from the same template, with the same problem. Find the cause with describe and logs, then fix the manifest.' },
-    { myth: 'A Running pod is serving traffic.', truth: 'Only **Ready** pods (READY 1/1) are endpoints. `0/1 Running` means the process runs but its readiness probe fails, so the Service sends it nothing.' },
-    { myth: 'Secrets are encrypted.', truth: 'By default they are only base64-encoded; anyone allowed to read Secrets can decode them. Encryption at rest and RBAC must be configured.' },
-    { myth: 'If kubectl cannot reach the API server, the applications are down.', truth: 'Running pods keep running on the nodes without the control plane; you just cannot change or reschedule anything until it is back.' },
-    { myth: 'A pod\'s IP address is a good address to configure in another application.', truth: 'Pod IPs change with every replacement. Use the Service name (db, inventory) and its stable ClusterIP.' },
+    { myth: 'Deleting a broken pod fixes it.', truth: 'Its controller recreates it from the same template, so the new pod has the same problem. Find the cause with describe and logs, then fix the manifest.' },
+    { myth: 'A Running pod is serving traffic.', truth: 'Only **Ready** pods (READY 1/1) are endpoints. `0/1 Running` means the process is running but its readiness probe fails, so the Service sends it nothing.' },
+    { myth: 'Secrets are encrypted.', truth: 'By default they\'re only base64-encoded, so anyone who\'s allowed to read Secrets can decode them. Encryption at rest and RBAC are things you have to configure.' },
+    { myth: 'If kubectl cannot reach the API server, the applications are down.', truth: 'Running pods keep running on the nodes without the control plane. What you lose is control: you can\'t change or reschedule anything until it\'s back.' },
+    { myth: 'A pod\'s IP address is a good address to configure in another application.', truth: 'Pod IPs change every time a pod is replaced. Use the Service name (db, inventory) and its stable ClusterIP instead.' },
   ],
   checks: [
-    { q: 'Which object keeps a fixed number of identical pods running?', a: 'A ReplicaSet (created and managed by a Deployment).' },
-    { q: 'What does `<none>` in `kubectl get ep` mean?', a: 'No Ready pod matches the Service\'s selector: selector typo, or the pods are not Ready.' },
-    { q: 'Which command shows why a pod is Pending or cannot start?', a: '`kubectl describe pod POD`: read the Events at the bottom (FailedScheduling, Failed, FailedMount, Unhealthy).' },
-    { q: 'What is the DNS name of the Service db in the namespace default?', a: 'db.default.svc.cluster.local (pods in default can use just db).' },
-    { q: 'What do Exit Code 137 and Reason OOMKilled mean?', a: 'The container exceeded its memory limit and the kernel killed it (128 + 9, SIGKILL).' },
+    { q: 'Which object keeps a fixed number of identical pods running?', a: 'A ReplicaSet, which is created and managed by a Deployment.' },
+    { q: 'What does `<none>` in `kubectl get ep` tell you?', a: 'That no Ready pod matches the Service\'s selector. Either the selector has a typo, or the pods aren\'t Ready.' },
+    { q: 'Which command shows you why a pod is Pending or can\'t start?', a: '`kubectl describe pod POD`. Read the Events at the bottom, where you\'ll find reasons such as FailedScheduling, Failed, FailedMount and Unhealthy.' },
+    { q: 'What\'s the DNS name of the Service db in the namespace default?', a: 'db.default.svc.cluster.local. Pods in the namespace default can use just db.' },
+    { q: 'What do Exit Code 137 and Reason OOMKilled mean?', a: 'The container went over its memory limit and the kernel killed it. 137 is 128 + 9, and 9 is SIGKILL.' },
   ],
 };
 

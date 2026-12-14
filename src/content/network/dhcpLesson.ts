@@ -5,115 +5,119 @@ export const DHCP_LESSON: Lesson = {
   moduleId: 'A',
   title: 'DHCP: automatic address assignment',
   level: 'beginner',
-  summary: 'How a host without an address obtains one: DORA over broadcast, relay agents for other VLANs, pools and reservations, lease timers (renew, rebind, expiry, NAK), and the options (router, DNS, domain) that decide whether the client can actually work.',
+  summary: 'How a host that has no address gets one: DORA over broadcast, relay agents for other VLANs, pools and reservations, the lease timers (renew, rebind, expiry, NAK), and the options (router, DNS, domain) that decide whether the client can actually work once it has its address.',
   concepts: ['net.dhcp', 'net.arp', 'net.routing', 'dns.resolution'],
 
   what: `
-A **DHCP** server (Dynamic Host Configuration Protocol, RFC 2131) hands out:
-- an **address**, from a **pool** (a range it may give away) or a **reservation** (a fixed address for one device, recognised by its MAC address);
-- **options**: subnet mask, default **router** (gateway), **DNS servers**, domain name;
-- a **lease time**, after which the client must **renew**.
+A **DHCP** server (Dynamic Host Configuration Protocol, RFC 2131) gives a client everything it needs to join the network. It hands out three things:
+- an **address**, which comes from a **pool** (a range the server may give away) or from a **reservation** (a fixed address for one device, which the server recognises by its MAC address);
+- **options**: the subnet mask, the default **router** (gateway), the **DNS servers** and the domain name;
+- a **lease time**, which is how long the client may use the address before it must **renew**.
 
 ### Why it matters
-A DHCP failure rarely mentions DHCP. The client ends up with:
-- **no address**;
+A DHCP failure rarely mentions DHCP, so you have to recognise it from the symptoms. The client ends up with one of these:
+- **no address** at all;
 - a **169.254.x.x** "link-local" address, which Windows and some Linux systems give themselves when nobody answers;
-- an address but a **wrong gateway or DNS server**, which looks like a routing or DNS problem.
+- an address but a **wrong gateway or DNS server**, which looks like a routing or DNS problem and not like a DHCP problem.
 
 :::practice
-Q: A laptop has an address in the right network and can reach local printers, but no web sites by name or by address. DHCP is used. Which handed-out setting is most likely wrong?
-A: The **default gateway** (option routers): local traffic works without it, everything beyond the network needs it.
-Q: Which address range tells you a client asked for DHCP and nobody answered?
-A: **169.254.x.x**: the link-local address a client gives itself when no server answers.
+Q: A laptop has an address in the right network and can reach local printers, but it can't reach web sites by name or by address. DHCP is used. Which handed-out setting is most likely wrong?
+A: The **default gateway** (option routers). Local traffic works without it, but everything beyond the network needs it.
+Q: Which address range tells you that a client asked for DHCP and nobody answered?
+A: **169.254.x.x**, the link-local address a client gives itself when no server answers.
 :::
 
 ### Where it runs
-- **Client**: dhclient (ISC, used by Debian's ifupdown), systemd-networkd or NetworkManager on Linux; the DHCP Client service on Windows.
-- **Server**: ISC dhcpd (the package \`isc-dhcp-server\`, used in this lab), its successor **Kea**, dnsmasq, the Windows Server DHCP role, and most routers and firewalls.
-- **Transport**: [UDP](#/lesson/transport/what). The server listens on port **67**, the client on port **68**.
+DHCP has a client side and a server side, and several programs can play each part:
+- **Client**: on Linux it's dhclient (ISC, used by Debian's ifupdown), systemd-networkd or NetworkManager. On Windows it's the DHCP Client service.
+- **Server**: ISC dhcpd (the package \`isc-dhcp-server\`, which this lab uses), its successor **Kea**, dnsmasq, the Windows Server DHCP role, and most routers and firewalls.
+- **Transport**: [UDP](#/lesson/transport/what). The server listens on port **67** and the client on port **68**.
 
 :::practice
 Q: Which ports must a firewall allow for a DHCP server that uses ordinary UDP sockets, and in which direction?
-A: UDP **67** towards the server (from clients and relays), UDP **68** towards local clients, and UDP **67** from the server back to relays (replies to relayed clients go to the relay's port 67, not 68).
-Q: Which program asks for an address on a Debian host configured with \`iface eth0 inet dhcp\`?
-A: **dhclient** (started by ifupdown).
+A: UDP **67** towards the server (from clients and relays), UDP **68** towards local clients, and UDP **67** from the server back to relays (replies to relayed clients go to the relay's port 67, not to 68).
+Q: Which program asks for an address on a Debian host that is configured with \`iface eth0 inet dhcp\`?
+A: **dhclient** (ifupdown starts it).
 :::
 
 ### In the lab
-- **Office (10.0.10.0/24)**: ns1 (10.0.10.53) runs isc-dhcp-server and hands out 10.0.10.100–150, router 10.0.10.1, DNS server 10.0.10.53. The laptop **ws02** (\`iface eth0 inet dhcp\`) gets its address at boot.
-- **Development (VLAN 30)**: no DHCP server. **rtr01** runs a **DHCP relay agent** (isc-dhcp-relay) that passes requests to ns1. The hot-desk laptop **dev02** gets an address in 10.0.30.100–150, router 10.0.30.1.
-- Leases last only 600 seconds, so you can watch renewals (\`sleep 300\` lets simulated time pass).
+Here's how DHCP is set up in the lab you'll be working in:
+- **Office (10.0.10.0/24)**: ns1 (10.0.10.53) runs isc-dhcp-server and hands out 10.0.10.100–150, with router 10.0.10.1 and DNS server 10.0.10.53. The laptop **ws02** (\`iface eth0 inet dhcp\`) gets its address at boot.
+- **Development (VLAN 30)**: there's no DHCP server here. Instead, **rtr01** runs a **DHCP relay agent** (isc-dhcp-relay) that passes requests on to ns1. The hot-desk laptop **dev02** gets an address in 10.0.30.100–150, with router 10.0.30.1.
+- Leases last only 600 seconds. That's deliberately short, so that you can watch renewals (\`sleep 300\` lets simulated time pass).
 
 > Simulated: DISCOVER, OFFER, REQUEST, ACK and NAK with real BOOTP encoding (PCAP export); the relay agent (giaddr, hops, \`-id\`/\`-iu\`); lease timers (T1 renewal, T2 rebinding, expiry, retries every 5 minutes); INIT-REBOOT; DHCPRELEASE; packet sockets that bypass host firewalls; dhcpd.conf (subnets, ranges, options, reservations, lease times, authoritative); dhcpd.leases; dhclient applying the lease. Not simulated: DECLINE/INFORM, the broadcast flag, option 82, failover; DHCPv6 is in the [IPv6 lesson](#/lesson/ipv6/what).
 `,
 
   internals: `
 ### DORA: the four messages
-A client without an address cannot send normal packets to a server it does not know yet. So the first messages are **broadcasts**: sent to every device on the local network. The exchange has four steps, remembered as **DORA**:
+Think about the client's position. It has no address, and it doesn't know any server yet, so it can't send normal packets to one. That's why the first messages are **broadcasts**, which go to every device on the local network. The exchange has four steps, and you can remember them as **DORA**:
 
-1. **DISCOVER** (client to everyone). "Is there a DHCP server out there?" The client has no address yet, so it sends from **0.0.0.0** port 68 to the broadcast address **255.255.255.255** port 67, inside an Ethernet frame addressed to **ff:ff:ff:ff:ff:ff**. The message carries a random transaction ID (*xid*) to match the replies, the client's MAC address (*chaddr*), and a **parameter request list** (option 55) saying which settings it wants.
+1. **DISCOVER** (client to everyone). "Is there a DHCP server out there?" The client has no address yet, so it sends from **0.0.0.0** port 68 to the broadcast address **255.255.255.255** port 67, inside an Ethernet frame addressed to **ff:ff:ff:ff:ff:ff**. The message carries a random transaction ID (*xid*) that lets the client match the replies, the client's MAC address (*chaddr*), and a **parameter request list** (option 55) that says which settings it wants.
 2. **OFFER** (server to client). "You can have 10.0.10.100." The server picks an address and offers it in the *yiaddr* field ("your IP address"), together with the options. ISC dhcpd sends the OFFER straight to the client's MAC address.
-3. **REQUEST** (client to everyone). "I'll take 10.0.10.100 from server 10.0.10.53." The client accepts **one** offer, naming the server (option 54, *server identifier*) and the address (option 50). It broadcasts this so that any other server that made an offer knows it was turned down.
-4. **ACK** (server to client). "Confirmed." The server records the lease. Only now does the client configure the address. If the server cannot give that address after all, it answers **NAK** ("no") instead, and the client starts again from DISCOVER.
+3. **REQUEST** (client to everyone). "I'll take 10.0.10.100 from server 10.0.10.53." The client accepts **one** offer, and it names both the server (option 54, *server identifier*) and the address (option 50). It broadcasts this message, so that any other server that made an offer knows it was turned down.
+4. **ACK** (server to client). "Confirmed." The server records the lease. Only now does the client configure the address. If the server can't give that address after all, it answers **NAK** ("no") instead, and the client starts again from DISCOVER.
 
 :::practice
 Q: Why does the client broadcast its REQUEST, even though it already knows which server made the offer?
-A: So that **every** server that made an offer hears which one was chosen; the others can then release the addresses they had set aside.
-Q: A client received an OFFER but never configures the address; the server logged DHCPNAK. At which step did it fail, and what does the client do next?
-A: At the last step: the server refused the REQUEST with **NAK** instead of ACK. The client never configured the address and starts again from **DISCOVER**.
+A: So that **every** server that made an offer hears which one was chosen. The others can then release the addresses they had set aside.
+Q: A client received an OFFER but never configures the address, and the server logged DHCPNAK. At which step did it fail, and what does the client do next?
+A: At the last step: the server refused the REQUEST with **NAK** instead of ACK. The client never configured the address, and it starts again from **DISCOVER**.
 :::
 
 ### Broadcasts do not cross routers: DHCP relay agents
-Routers do not forward broadcasts to 255.255.255.255; otherwise a single broadcast would flood every network. So either the DHCP server needs an interface in every client network, or the router in each client network runs a **DHCP relay agent**. On Cisco this is \`ip helper-address\`; on Linux it is \`isc-dhcp-relay\` (the program dhcrelay); pfSense and Windows RRAS call it "DHCP Relay".
+Routers don't forward broadcasts to 255.255.255.255. If they did, a single broadcast would flood every network. That leaves two choices: either the DHCP server has an interface in every client network, or the router in each client network runs a **DHCP relay agent**. On Cisco this is \`ip helper-address\`. On Linux it's \`isc-dhcp-relay\` (the program is called dhcrelay). pfSense and Windows RRAS call it "DHCP Relay".
 
-Here is what happens for dev02 on VLAN 30:
+Let's follow what happens for dev02 on VLAN 30:
 1. dev02 broadcasts its DISCOVER on VLAN 30. rtr01's relay receives it on the interface **eth3.30**.
-2. The relay writes its own address on the client's network into the **giaddr** field ("gateway IP address", here 10.0.30.1), adds one to the *hops* counter, and forwards the message as an ordinary **unicast UDP packet, from port 67 to port 67**, to each server it knows (10.0.10.53).
+2. The relay writes its own address on the client's network into the **giaddr** field ("gateway IP address", here 10.0.30.1) and adds one to the *hops* counter. Then it forwards the message as an ordinary **unicast UDP packet, from port 67 to port 67**, to each server it knows (10.0.10.53).
 3. ns1 looks at giaddr to see which network the client is on. It picks the subnet that **contains giaddr** (10.0.30.0/24), takes an address from that pool, and sends the OFFER **back to giaddr** (10.0.30.1 port 67), not to the client.
 4. The relay passes the OFFER onto VLAN 30, addressed to dev02's MAC. REQUEST and ACK travel the same way.
 
-What this means when you troubleshoot:
-- The server needs a **subnet declaration for every network it serves through a relay**, even though it has no interface there. Without one, it logs \`DHCPDISCOVER from … via 10.0.30.1: unknown network segment\` and does not answer.
-- The relay must point at the right server (\`SERVERS\` in /etc/default/isc-dhcp-relay) and must be able to receive the replies on the server side. ISC dhcrelay 4.4 takes \`-id\` for the **downstream** interfaces (towards the clients) and \`-iu\` for the **upstream** interface (towards the server). A plain list of interfaces makes it relay in both directions, including broadcasts from the server's own network. The upstream side matters for the **replies**: with \`-iu eth0\`, dhcrelay reads them on eth0 with a packet socket, before the host firewall. Without \`-iu\`, the replies only reach its fallback UDP socket on port 67, which the host firewall filters like any other port: if rtr01's input chain does not allow UDP 67, the OFFER arrives at the router and goes no further.
-- Once a client has an address, **renewals do not go through the relay**: the client sends them straight to the server (by unicast), routed like any other packet.
+Here's what this means for you when you troubleshoot:
+- The server needs a **subnet declaration for every network it serves through a relay**, even though it has no interface there. Without one, it logs \`DHCPDISCOVER from … via 10.0.30.1: unknown network segment\` and doesn't answer.
+- The relay must point at the right server (\`SERVERS\` in /etc/default/isc-dhcp-relay), and it must be able to receive the replies on the server side. ISC dhcrelay 4.4 takes \`-id\` for the **downstream** interfaces (towards the clients) and \`-iu\` for the **upstream** interface (towards the server). If you give it a plain list of interfaces, it relays in both directions, including broadcasts from the server's own network.
+
+  The upstream side matters for the **replies**. With \`-iu eth0\`, dhcrelay reads them on eth0 with a packet socket, before the host firewall gets involved. Without \`-iu\`, the replies only reach its fallback UDP socket on port 67, and the host firewall filters that port like any other. So if rtr01's input chain doesn't allow UDP 67, the OFFER arrives at the router and goes no further.
+- Once a client has an address, **renewals do not go through the relay**. The client sends them straight to the server (by unicast), and they're routed like any other packet.
 
 :::practice
 Q: A relay on a router has the address 10.0.40.1 on the client network. Which value does it write into giaddr, and which subnet declaration does the server need?
-A: giaddr = **10.0.40.1**. The server needs a \`subnet\` declaration that **contains** that address (for example 10.0.40.0/24), otherwise it logs "unknown network segment" and stays silent.
-Q: A laptop on a relayed VLAN got its address fine yesterday, but today its renewal fails while new laptops still get addresses. Why can the renewal fail when DORA works?
-A: Renewals do not use the relay: the client sends them **by unicast straight to the server**, routed like normal traffic. A missing route or a firewall rule between the VLAN and the server breaks renewals while relayed DORA still works.
+A: giaddr = **10.0.40.1**. The server needs a \`subnet\` declaration that **contains** that address (for example 10.0.40.0/24). Otherwise it logs "unknown network segment" and stays silent.
+Q: A laptop on a relayed VLAN got its address without trouble yesterday, but today its renewal fails while new laptops still get addresses. Why can the renewal fail when DORA works?
+A: Renewals don't use the relay: the client sends them **by unicast straight to the server**, routed like normal traffic. A missing route or a firewall rule between the VLAN and the server breaks renewals while relayed DORA still works.
 :::
 
 ### DHCP software and host firewalls
-ISC dhcpd, dhclient and dhcrelay send and receive DHCP through **packet sockets** (called LPF, Linux Packet Filter). A packet socket gets its copy of each frame **before** the kernel's firewall (netfilter) sees it, so a host firewall with \`policy drop\` does not stop DHCP to these programs. This explains the common puzzle "the firewall blocks port 67, but DHCP still works".
+ISC dhcpd, dhclient and dhcrelay don't use ordinary sockets for DHCP. They send and receive it through **packet sockets** (called LPF, Linux Packet Filter). A packet socket gets its copy of each frame **before** the kernel's firewall (netfilter) sees it. So a host firewall with \`policy drop\` doesn't stop DHCP from reaching these programs. That's the explanation for a common puzzle: "the firewall blocks port 67, but DHCP still works".
 
-There is one exception that matters for relays: a reply that arrives on an interface dhcrelay is not listening on goes to its ordinary UDP socket instead, and there the firewall's input chain does apply.
+There's one exception, and it matters for relays. If a reply arrives on an interface that dhcrelay isn't listening on, it goes to dhcrelay's ordinary UDP socket instead, and there the firewall's input chain does apply.
 
 :::practice
 Q: A DHCP server's input chain has \`policy drop\` and no rule for UDP 67, yet ISC dhcpd hands out addresses. Why?
-A: ISC dhcpd reads DHCP with a **packet socket**, which gets each frame before netfilter sees it, so the input chain never filters it.
+A: ISC dhcpd reads DHCP with a **packet socket**, which gets each frame before netfilter sees it. So the input chain never filters it.
 Q: For which DHCP program in the lab does the input chain still matter, and when?
-A: **dhcrelay**, when a server reply arrives on an interface it does not listen on with a packet socket (no \`-iu\` for the upstream side). The reply then goes to its ordinary UDP socket, which the firewall filters.
+A: **dhcrelay**, when a server reply arrives on an interface it doesn't listen on with a packet socket (no \`-iu\` for the upstream side). The reply then goes to its ordinary UDP socket, and the firewall filters that.
 :::
 
 ### How the server chooses an address (ISC dhcpd)
-dhcpd tries these in order:
-1. A **host** declaration whose \`hardware ethernet\` matches the client's MAC and which has a \`fixed-address\`. This is a **reservation**.
-2. The address this MAC address had before, if it is still in the **lease file** (\`/var/lib/dhcp/dhcpd.leases\`). This is why clients tend to keep the same address.
-3. A free address in the **range** of the subnet the request came from. (The simulator takes the lowest free one; real ISC dhcpd usually starts from the top of the range. Do not rely on the order: use a reservation when an address must not change.)
+When a request comes in, dhcpd tries these in order:
+1. A **host** declaration whose \`hardware ethernet\` matches the client's MAC and which has a \`fixed-address\`. This is what we call a **reservation**.
+2. The address this MAC address had before, if it's still in the **lease file** (\`/var/lib/dhcp/dhcpd.leases\`). This is why clients tend to keep the same address.
+3. A free address in the **range** of the subnet the request came from. (The simulator takes the lowest free one, while real ISC dhcpd usually starts from the top of the range. Don't rely on the order: use a reservation when an address must not change.)
 4. If nothing is free, the server logs **"no free leases"** and does **not answer at all**.
 
-Which subnet a request "came from" is decided by the **interface it arrived on**, or by *giaddr* for relayed requests. That is why dhcpd refuses to start if no \`subnet\` declaration matches an interface it listens on, and why \`INTERFACESv4\` in \`/etc/default/isc-dhcp-server\` matters: if it names an interface that does not exist, dhcpd reports "Not configured to listen on any interfaces!".
+How does the server know which subnet a request "came from"? It goes by the **interface it arrived on**, or by *giaddr* for relayed requests. That explains two things. First, dhcpd refuses to start if no \`subnet\` declaration matches an interface it listens on. Second, \`INTERFACESv4\` in \`/etc/default/isc-dhcp-server\` matters: if it names an interface that doesn't exist, dhcpd reports "Not configured to listen on any interfaces!".
 
 :::practice
-Q: A new laptop (no reservation, never seen before) sends a DISCOVER. The range is 10.0.10.100–150 and .100–.104 are leased. Which addresses can it get?
-A: Any **free** address of the range, so not .100–.104. Which one exactly depends on the server: the simulator hands out the lowest free one (.105), while real ISC dhcpd usually starts from the **top** of the range (.150). Never rely on the order; use a reservation when a device needs a fixed address.
+Q: A new laptop (no reservation, never seen before) sends a DISCOVER. The range is 10.0.10.100–150, and .100–.104 are leased. Which addresses can it get?
+A: Any **free** address in the range, so not .100–.104. Which one exactly depends on the server: the simulator hands out the lowest free one (.105), while real ISC dhcpd usually starts from the **top** of the range (.150). Never rely on the order, and use a reservation when a device needs a fixed address.
 Q: All addresses in the range are leased. What does the client see, and where do you find the reason?
-A: The client sees **no answer at all** (repeated DISCOVERs). Only the server's log explains it: "no free leases".
+A: The client sees **no answer at all** (only its own repeated DISCOVERs). Only the server's log explains it: "no free leases".
 :::
 
 ### Leases and their timers (RFC 2131 §4.4.5)
-A lease is valid for the lease time (option 51). The server also sends two timers: **T1** (option 58) and **T2** (option 59). With the lab's 600-second leases:
+A lease is valid for the lease time (option 51). Along with it, the server sends two timers: **T1** (option 58) and **T2** (option 59). They tell the client when to start asking for an extension. With the lab's 600-second leases, the timeline looks like this:
 
 | Time after the ACK | Client state | What it does |
 |---|---|---|
@@ -122,55 +126,60 @@ A lease is valid for the lease time (option 51). The server also sends two timer
 | T2 = 87.5 % = 525 s | REBINDING | that server has not answered, so the client **broadcasts** its DHCPREQUEST, so that any server (or relay) for this network can extend the lease |
 | 100 % = 600 s | INIT | the lease has expired: the address and default route are **removed**, and dhclient starts again with DISCOVER, retrying every 5 minutes while nobody answers |
 
-So when a DHCP server dies, **nothing happens at first**. Clients keep working until their own lease runs out, then lose their addresses one by one, at different times. That delay can make the cause hard to spot. Long leases (8–24 hours in offices) ride out short outages; short leases (guest Wi-Fi) recycle addresses quickly. dhcpd adds every change to the end of its lease file; for each address, the last entry wins.
+Notice what this means when a DHCP server dies: **nothing happens at first**. Clients keep working until their own lease runs out, and then they lose their addresses one by one, at different times. That delay can make the cause hard to spot.
+
+It's also the reason lease length is a trade-off. Long leases (8–24 hours in offices) ride out short outages, while short leases (guest Wi-Fi) recycle addresses quickly.
+
+One detail about the server's records: dhcpd adds every change to the end of its lease file, and for each address the last entry wins.
 
 :::practice
 Q: A network uses 3600-second leases. When does a client first try to renew, and when does it start broadcasting (rebinding)?
-A: T1 = 50 % = **1800 s**; T2 = 87.5 % = **3150 s**.
+A: It renews at T1 = 50 % = **1800 s**, and it starts rebinding at T2 = 87.5 % = **3150 s**.
 Q: The DHCP server crashed 20 minutes ago and nobody has noticed. Leases are 8 hours. Why is everything still working, and when will clients start losing addresses?
-A: Clients keep their addresses until their own lease **expires**. Each lease ends at a different time, up to 8 hours after its last renewal, so failures appear gradually, one client at a time.
+A: Clients keep their addresses until their own lease **expires**. Each lease ends at a different time, up to 8 hours after its last renewal, so the failures appear gradually, one client at a time.
 :::
 
 ### INIT-REBOOT and NAK
-A client that remembers a lease (in \`/var/lib/dhcp/dhclient.eth0.leases\`) skips DISCOVER and broadcasts a REQUEST for **its old address** straight away. If that address belongs to the network the client is now on, the server ACKs it. That is why \`sudo dhclient -v eth0\` often shows only REQUEST and ACK.
+A client that remembers a lease (it's saved in \`/var/lib/dhcp/dhclient.eth0.leases\`) doesn't need to start from scratch. It skips DISCOVER and broadcasts a REQUEST for **its old address** straight away. If that address belongs to the network the client is now on, the server ACKs it. That's why \`sudo dhclient -v eth0\` often shows only REQUEST and ACK.
 
-If the laptop has moved to another network, or the address now belongs to someone else, an **authoritative** server answers **DHCPNAK**. The client throws away the old lease and starts over with DISCOVER. A server that is not authoritative stays silent, and the client waits a while before falling back to DISCOVER.
+What if the laptop has moved to another network, or the address now belongs to someone else? Then an **authoritative** server answers **DHCPNAK**. The client throws away the old lease and starts over with DISCOVER. A server that isn't authoritative stays silent, and the client waits a while before it falls back to DISCOVER.
 
 :::practice
 Q: A laptop that had 10.0.10.130 at the office is plugged into the lab network 10.0.30.0/24. What does it send first, and what does an authoritative server answer?
-A: It broadcasts a **REQUEST for 10.0.10.130** (INIT-REBOOT). That address does not belong to the lab network, so an authoritative server answers **NAK**, and the laptop starts again with DISCOVER.
-Q: \`dhclient -v eth0\` shows only DHCPREQUEST and DHCPACK, no DISCOVER or OFFER. Is something wrong?
-A: No. The client remembered its previous lease and asked for the same address straight away (INIT-REBOOT); the server agreed.
+A: It broadcasts a **REQUEST for 10.0.10.130** (INIT-REBOOT). That address doesn't belong to the lab network, so an authoritative server answers **NAK**, and the laptop starts again with DISCOVER.
+Q: \`dhclient -v eth0\` shows only DHCPREQUEST and DHCPACK, with no DISCOVER or OFFER. Is something wrong?
+A: No. The client remembered its previous lease and asked for the same address straight away (INIT-REBOOT), and the server agreed.
 :::
 
 ### What the client does with the answer (dhclient-script on Debian)
-When the ACK arrives, a script applies the settings:
+The ACK is only a message. To make it take effect, a script applies the settings when the ACK arrives:
 - \`ip addr add <yiaddr>/<mask> dev eth0\` (the address)
 - \`ip route add default via <option routers>\` (the default gateway)
 - writes \`/etc/resolv.conf\` from \`domain-name-servers\` and \`domain-name\` (DNS)
 - saves the lease to \`/var/lib/dhcp/dhclient.eth0.leases\`
 
-So a typo in \`option routers\` gives clients an address but no working gateway, and a wrong \`domain-name-servers\` breaks DNS, on **every** DHCP client at once.
+Since the client applies whatever the server sends, a mistake on the server spreads. A typo in \`option routers\` gives clients an address but no working gateway, and a wrong \`domain-name-servers\` breaks DNS, on **every** DHCP client at once.
 
 :::practice
 Q: After a change on the DHCP server, new clients can reach the Internet by IP address but no names resolve. Which option is most likely wrong?
-A: \`domain-name-servers\`: dhclient-script writes it into /etc/resolv.conf. Addresses and the gateway work, so \`option routers\` is fine.
+A: \`domain-name-servers\`, because dhclient-script writes it into /etc/resolv.conf. Addresses and the gateway work, so \`option routers\` is fine.
 Q: Which file on a Debian DHCP client shows the lease it received, including the options?
-A: \`/var/lib/dhcp/dhclient.eth0.leases\` (one file per interface).
+A: \`/var/lib/dhcp/dhclient.eth0.leases\` (there's one file per interface).
 :::
 
 ### Ports and security
-Servers and relays use UDP 67, clients UDP 68. Document these ports in your firewall policy, and open them for DHCP servers that use ordinary UDP sockets (such as Kea with \`"dhcp-socket-type": "udp"\`), but remember that ISC's programs bypass the input chain as described above.
+Servers and relays use UDP 67, and clients use UDP 68. Document these ports in your firewall policy, and open them for DHCP servers that use ordinary UDP sockets (such as Kea with \`"dhcp-socket-type": "udp"\`). But remember that ISC's programs bypass the input chain, as we saw above.
 
-DHCP has **no authentication**: any device on the network can answer a DISCOVER. A **rogue DHCP server** (a home router plugged into the office network by mistake, or an attacker) can hand out its own gateway and DNS server and so redirect traffic. Managed switches protect against this with **DHCP snooping**: only trusted ports are allowed to send OFFER and ACK messages. In an Active Directory domain, Windows DHCP servers must also be **authorised** in AD, and an unauthorised Windows DHCP server refuses to hand out addresses. That only stops Windows servers: a home router or a Linux box does not check AD, so snooping is still needed.
+Now for the security problem. DHCP has **no authentication**, so any device on the network can answer a DISCOVER. A **rogue DHCP server** (a home router plugged into the office network by mistake, or an attacker) can hand out its own gateway and DNS server, and that lets it redirect traffic.
+
+Managed switches protect against this with **DHCP snooping**: only trusted ports are allowed to send OFFER and ACK messages. In an Active Directory domain there's a second safeguard. Windows DHCP servers must be **authorised** in AD, and an unauthorised Windows DHCP server refuses to hand out addresses. That only stops Windows servers, though. A home router or a Linux box doesn't check AD, so you still need snooping.
 
 :::practice
 Q: Which UDP ports do a DHCP server and a DHCP client use?
-A: Server (and relay): **UDP 67**. Client: **UDP 68**.
-Q: A guest plugs in a travel router and some office PCs suddenly get a 192.168.8.x address and lose access to internal sites. What is going on, and which switch feature prevents it?
-A: The travel router is acting as a **rogue DHCP server**. **DHCP snooping** on the switches stops it: only trusted ports (towards the real server or relay) may send OFFER and ACK.
+A: The server (and a relay) uses **UDP 67**. The client uses **UDP 68**.
+Q: A guest plugs in a travel router, and some office PCs suddenly get a 192.168.8.x address and lose access to internal sites. What's going on, and which switch feature prevents it?
+A: The travel router is acting as a **rogue DHCP server**. **DHCP snooping** on the switches stops it, because only trusted ports (towards the real server or relay) may send OFFER and ACK.
 :::
-
 `,
 
   deployment: [
@@ -228,7 +237,7 @@ A: The travel router is acting as a **rogue DHCP server**. **DHCP snooping** on 
   ],
 
   configIntro: `
-ISC dhcpd reads \`/etc/dhcp/dhcpd.conf\` when it starts, so every change needs a restart (check the syntax first). Options can be written at the top of the file (global), inside a \`subnet\` block or inside a \`host\` block; the most specific one wins. For example, a \`option routers\` line inside a subnet block overrides a global one for clients in that subnet.
+ISC dhcpd reads \`/etc/dhcp/dhcpd.conf\` only when it starts, so every change needs a restart (check the syntax first). You can write options in three places: at the top of the file (global), inside a \`subnet\` block or inside a \`host\` block. When the same option appears in more than one place, the most specific one wins. For example, a \`option routers\` line inside a subnet block overrides a global one for clients in that subnet.
 
 The allocation simulator below runs the simulator's own parser and address-allocation logic on whatever configuration you type, so you can try out changes safely.
 `,
@@ -280,30 +289,31 @@ The allocation simulator below runs the simulator's own parser and address-alloc
 ### Work from the client towards the server
 Start with what the client actually got, because that tells you which half of the exchange failed.
 
-1. **What did the client get?** Run \`ip -4 addr\`, \`ip route\` and \`cat /etc/resolv.conf\`, and look at the saved lease with \`cat /var/lib/dhcp/dhclient.eth0.leases\`. No address at all means the DORA exchange failed. An address with a wrong gateway or DNS server means DHCP worked, but the server's **options** are wrong.
-2. **Ask again and watch.** Run \`sudo dhclient -r eth0\` (release the lease) and then \`sudo dhclient -v eth0\` (request a new one, verbosely). If you only see DISCOVER lines repeating, no server is offering anything.
-3. **Is the server running and listening?** On the server, \`systemctl status isc-dhcp-server\` should show a line like "Listening on LPF/eth0/…", which proves the interface and subnet match. \`ss -ulnp | grep :67\` shows the socket.
-4. **Did the request reach the server?** Read \`journalctl -u isc-dhcp-server\` on the server. No DISCOVER line from the client: the request never got there (wrong interface, a different network without a relay, or a relay sending to the wrong server). A DISCOVER line but no OFFER: look for "no free leases" (the pool is full) or "unknown network segment" (no subnet declaration for that relay's giaddr).
-5. **Is the client behind a relay?** On the router, check \`systemctl status isc-dhcp-relay\` and \`cat /etc/default/isc-dhcp-relay\`, then run \`tcpdump\` on the client side **and** on the server side of the router. Requests leave but no replies come back: look at the server or the routing between them. Replies come back but nothing goes out on the client side: the relay is not receiving them (\`-iu\` missing, or a firewall in front of its fallback socket).
-6. **Look at the wire.** \`tcpdump -n -i eth0 port 67 or port 68\` on the server shows exactly which messages arrive and leave.
+1. **What did the client get?** Run \`ip -4 addr\`, \`ip route\` and \`cat /etc/resolv.conf\`, and look at the saved lease with \`cat /var/lib/dhcp/dhclient.eth0.leases\`. If there's no address at all, the DORA exchange failed. If there's an address with a wrong gateway or DNS server, DHCP worked, but the server's **options** are wrong.
+2. **Ask again and watch.** Run \`sudo dhclient -r eth0\` (this releases the lease) and then \`sudo dhclient -v eth0\` (this requests a new one, verbosely). If all you see is DISCOVER lines repeating, no server is offering anything.
+3. **Is the server running and listening?** On the server, \`systemctl status isc-dhcp-server\` should show a line like "Listening on LPF/eth0/…", which proves that the interface and subnet match. \`ss -ulnp | grep :67\` shows the socket.
+4. **Did the request reach the server?** Read \`journalctl -u isc-dhcp-server\` on the server. If there's no DISCOVER line from the client, the request never got there (wrong interface, a different network without a relay, or a relay sending to the wrong server). If there's a DISCOVER line but no OFFER, look for "no free leases" (the pool is full) or "unknown network segment" (no subnet declaration for that relay's giaddr).
+5. **Is the client behind a relay?** On the router, check \`systemctl status isc-dhcp-relay\` and \`cat /etc/default/isc-dhcp-relay\`, then run \`tcpdump\` on the client side **and** on the server side of the router. If requests leave but no replies come back, look at the server or the routing between them. If replies come back but nothing goes out on the client side, the relay isn't receiving them (\`-iu\` is missing, or there's a firewall in front of its fallback socket).
+6. **Look at the wire.** \`tcpdump -n -i eth0 port 67 or port 68\` on the server shows you exactly which messages arrive and leave.
 
 :::practice
-Q: A client has 10.0.10.117 and a working gateway, but names do not resolve. Is DORA broken?
-A: **No.** The exchange worked; the server's **DNS option** (domain-name-servers) is wrong. Check the lease file and dhcpd.conf.
+Q: A client has 10.0.10.117 and a working gateway, but names don't resolve. Is DORA broken?
+A: **No.** The exchange worked. It's the server's **DNS option** (domain-name-servers) that is wrong. Check the lease file and dhcpd.conf.
 Q: The server's journal shows \`DHCPDISCOVER from … via 10.0.30.1: unknown network segment\`. What is missing on the server?
 A: A \`subnet\` declaration that contains the relay's giaddr **10.0.30.1** (for example 10.0.30.0/24 with a range).
 :::
 
 ### Clients that lose their address later
-If a client had an address and later lost it, the problem is with **renewal**, not with the first request. Read the client's history with \`journalctl -t dhclient\` (as root). A typical pattern: REQUESTs "to 10.0.10.53" with no ACK (that is T1), then REQUESTs "to 255.255.255.255" (T2), then DISCOVERs. That means the server stopped answering at least one lease time ago. \`ip -4 addr\` shows how long the current address is still valid (\`valid_lft\`).
+If a client had an address and lost it later, the problem is with **renewal**, not with the first request. You can read the client's history with \`journalctl -t dhclient\` (as root).
+
+Here's a typical pattern: REQUESTs "to 10.0.10.53" with no ACK (that's T1), then REQUESTs "to 255.255.255.255" (that's T2), then DISCOVERs. It means the server stopped answering at least one lease time ago. \`ip -4 addr\` shows how long the current address is still valid (\`valid_lft\`).
 
 :::practice
 Q: A client's log shows REQUESTs "to 10.0.10.53" with no answer, then REQUESTs "to 255.255.255.255", then DISCOVERs. Which lease phases are these?
-A: Renewing at **T1** (unicast to its server), rebinding at **T2** (broadcast to any server), then starting again after the lease **expired**.
+A: Renewing at **T1** (unicast to its server), then rebinding at **T2** (broadcast to any server), then starting again after the lease **expired**.
 Q: Several clients lose their addresses one by one over a morning, at different times. What is the most likely single cause?
-A: The **DHCP server** (or the path to it) stopped answering: each client only notices when its own lease runs out.
+A: The **DHCP server** (or the path to it) stopped answering. Each client only notices when its own lease runs out.
 :::
-
 `,
 
   errorMap: [
