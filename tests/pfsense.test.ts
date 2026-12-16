@@ -15,6 +15,18 @@ describe('pfSense (fw01)', () => {
     expect(fromXml(toXml(cfg))).toEqual(cfg);
   });
 
+  it('pfctl -ss prints states in pf\'s layout (rdr and outbound NAT)', () => {
+    const lab = new Lab(buildSshLab());
+    lab.run('ext01', 'guest', 'curl -s http://portal.corp.lab/');
+    lab.run('dmz01', 'alice', 'curl -s http://203.0.113.80/');
+    const ss = lab.run('fw01', 'root', 'pfctl -ss').output;
+    // Inbound (<-): the address after translation first, the address on the wire in brackets.
+    expect(ss).toMatch(/^all tcp 172\.16\.50\.10:80 \(203\.0\.113\.10:80\) <- 203\.0\.113\.80:\d+ {7}\S+:\S+$/m);
+    // Outbound NAT: an untranslated state in on the DMZ, and the translated one out on the WAN.
+    expect(ss).toMatch(/^all tcp 203\.0\.113\.80:80 <- 172\.16\.50\.10:\d+ {7}/m);
+    expect(ss).toMatch(/^all tcp 203\.0\.113\.10:\d+ \(172\.16\.50\.10:\d+\) -> 203\.0\.113\.80:80 {7}/m);
+  });
+
   it('publishes the portal, isolates the DMZ and logs the block with the rule\'s tracker', () => {
     const lab = new Lab(buildSshLab());
     expect(lab.run('ext01', 'guest', 'curl -s http://portal.corp.lab/').output).toMatch(/customer portal/);
