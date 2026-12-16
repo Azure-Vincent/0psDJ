@@ -55,10 +55,22 @@ function stateLines(ctx: CmdCtx): string[] {
   const out: string[] = [];
   for (const c of h.conntrack) {
     const nat = h.nat.find((n) => n.proto === c.proto && ((n.orig.src === c.src && n.orig.sport === c.sport) || (n.trans.src === c.src && n.trans.sport === c.sport)));
-    const st = c.proto === 'tcp' ? (c.state === 'ESTABLISHED' ? 'ESTABLISHED:ESTABLISHED' : c.state === 'SYN_SENT' ? 'SYN_SENT:CLOSED' : 'FIN_WAIT_2:FIN_WAIT_2') : c.proto === 'udp' ? 'MULTIPLE:SINGLE' : '0:0';
-    if (nat && nat.kind.includes('dnat')) out.push(`all ${c.proto} ${nat.trans.dst}:${nat.trans.dport} (${nat.orig.dst}:${nat.orig.dport}) <- ${c.src}:${c.sport}       ${st}`);
-    else if (nat) out.push(`all ${c.proto} ${nat.orig.src}:${nat.orig.sport} (${nat.trans.src}:${nat.trans.sport}) -> ${c.dst}:${c.dport}       ${st}`);
-    else out.push(`all ${c.proto} ${c.dst}:${c.dport} <- ${c.src}:${c.sport}       ${st}`);
+    // pf prints peers source:destination on outbound (->) states and responder:initiator on
+    // inbound (<-) states, so the same connection reads e.g. SYN_SENT:CLOSED vs CLOSED:SYN_SENT.
+    const st = (dir: 'in' | 'out'): string => {
+      const [a, b] = c.proto === 'tcp'
+        ? (c.state === 'ESTABLISHED' ? ['ESTABLISHED', 'ESTABLISHED'] : c.state === 'SYN_SENT' ? ['SYN_SENT', 'CLOSED'] : ['FIN_WAIT_2', 'FIN_WAIT_2'])
+        : c.proto === 'udp' ? ['MULTIPLE', 'SINGLE'] : ['0', '0'];
+      return dir === 'out' ? `${a}:${b}` : `${b}:${a}`;
+    };
+    // Inbound states print the stack side first and the wire side in brackets; outbound states
+    // the wire side (translated) first. A NAT'd connection has two states: in on LAN, out on WAN.
+    if (nat && nat.kind.includes('dnat')) out.push(`all ${c.proto} ${nat.trans.dst}:${nat.trans.dport} (${nat.orig.dst}:${nat.orig.dport}) <- ${c.src}:${c.sport}       ${st('in')}`);
+    else if (nat) {
+      out.push(`all ${c.proto} ${c.dst}:${c.dport} <- ${nat.orig.src}:${nat.orig.sport}       ${st('in')}`);
+      out.push(`all ${c.proto} ${nat.trans.src}:${nat.trans.sport} (${nat.orig.src}:${nat.orig.sport}) -> ${c.dst}:${c.dport}       ${st('out')}`);
+    }
+    else out.push(`all ${c.proto} ${c.dst}:${c.dport} <- ${c.src}:${c.sport}       ${st('in')}`);
   }
   return out;
 }

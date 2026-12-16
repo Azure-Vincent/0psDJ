@@ -9,7 +9,7 @@ import type { Lesson } from '../../content/types';
 import { mastery, type MasteryLevel, type Progress } from '../../learning/progress';
 import { ROADMAP, ROADMAP_STEPS } from '../../content/roadmap';
 import { currentStepIndex, roadmapCounts, viewStep } from '../roadmapProgress';
-import { SECTIONS } from '../sections';
+import { COMPLETION_SECTIONS as SECTIONS } from '../sections';
 import { go, useProgress } from '../state';
 
 function misconceptionText(m: string): string | null {

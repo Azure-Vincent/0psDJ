@@ -134,14 +134,15 @@ Let's follow what the resolver does when a program asks for a name:
 Here's what the resolver does with each kind of answer:
 - **NOERROR with an answer**: it's done, and the address is returned.
 - **NXDOMAIN** ("this name does not exist"): it tries the next candidate name.
-- **Timeouts, SERVFAIL or an unreachable server**: it stops. The program gets EAI_AGAIN, which is shown as "Temporary failure in name resolution".
+- **SERVFAIL** ("I should know, but something is broken"): it notes the failure and still tries the next candidate name. If none of the later names answers, the program gets EAI_AGAIN, shown as "Temporary failure in name resolution".
+- **A timeout or an unreachable server**: it stops at once, because it has no answer at all. The program gets EAI_AGAIN, "Temporary failure in name resolution".
 - **Every candidate answered NXDOMAIN**: the program gets "Name or service not known".
 
 :::practice
 Q: resolv.conf contains \`search lab.local\` and the default ndots. A user runs \`ping web\`. Which names are tried, and in which order (assume web is not in /etc/hosts)?
 A: First /etc/hosts. Then, because "web" has fewer dots than ndots (1), **web.lab.local.** is tried first, followed by **web.** on its own if the first answer is NXDOMAIN.
 Q: The only nameserver in resolv.conf times out. Does the resolver go on to try the next search domain? What does the program report?
-A: **No.** A timeout (like SERVFAIL) stops the search, because the resolver can't tell whether the name exists. The program reports "Temporary failure in name resolution". Only NXDOMAIN moves the resolver on to the next candidate name.
+A: **No.** A timeout stops the search, because the resolver got no answer and can't tell whether the name exists. The program reports "Temporary failure in name resolution". NXDOMAIN and SERVFAIL are both answers, so after either of those the resolver does move on to the next candidate name.
 :::
 
 ### The DNS server side

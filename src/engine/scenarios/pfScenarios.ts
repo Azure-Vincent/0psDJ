@@ -210,7 +210,7 @@ export const PF_SCENARIOS: Scenario[] = [
     explanation: {
       rootCause: 'Outbound NAT was switched to Manual (Advanced Outbound NAT) with mappings from a template that predates the DMZ. In Manual mode only the listed networks are translated, so connections from 172.16.50.0/24 leave the WAN with their private source address and the replies never come back.',
       manifestation: 'Everything from the DMZ to the Internet times out, while DNS (to ns1, inside) works and the published portal (inbound, translated by the rdr) still works.',
-      evidence: 'pfctl -sn: nat on vtnet0 from { 10.0.0.0/16 } and 127.0.0.0/8 only; pfctl -ss: 172.16.50.10:port → 203.0.113.80:80 without a translated source; Firewall > NAT > Outbound mode "Manual". No block in the firewall log.',
+      evidence: 'pfctl -sn: nat on vtnet0 from { 10.0.0.0/16 } and 127.0.0.0/8 only; pfctl -ss: all tcp 203.0.113.80:80 <- 172.16.50.10:port, and no state with a translated source in brackets; Firewall > NAT > Outbound mode "Manual". No block in the firewall log.',
       prevention: 'Prefer Hybrid mode when only a few manual mappings are needed: the automatic rules keep covering new interfaces. In Manual mode, add a mapping with every new internal network and test Internet access from it.',
     },
     solution: [{ host: 'fw01', user: 'root', commands: ["sed -i 's|<mode>advanced</mode>|<mode>hybrid</mode>|' /conf/config.xml", '/etc/rc.filter_configure'], note: 'In the webConfigurator: Firewall > NAT > Outbound, Hybrid mode (or a manual mapping for 172.16.50.0/24), Save, Apply Changes.' }],
@@ -253,7 +253,7 @@ export const PF_SCENARIOS: Scenario[] = [
     explanation: {
       rootCause: 'While tidying the aliases, DMZ_WEB was re-typed as 172.16.5.10 instead of 172.16.50.10. The port forward and its filter rule both use the alias, so connections are translated to, and passed towards, an address that does not exist; fw01 routes it to its default gateway on WAN, which answers "host unreachable".',
       manifestation: 'From the Internet the portal fails with "No route to host" (ICMP unreachable from the upstream router) instead of a timeout. From the office it works (portal.corp.lab resolves to 172.16.50.10 directly).',
-      evidence: 'pfctl -sn: rdr ... -> 172.16.5.10; pfctl -t DMZ_WEB -T show: 172.16.5.10; pfctl -ss: 203.0.113.80:x -> 172.16.5.10:80 (203.0.113.10:80); netstat -rn: 172.16.5.10 matches only the default route.',
+      evidence: 'pfctl -sn: rdr ... -> 172.16.5.10; pfctl -t DMZ_WEB -T show: 172.16.5.10; pfctl -ss: all tcp 172.16.5.10:80 (203.0.113.10:80) <- 203.0.113.80:x; netstat -rn: 172.16.5.10 matches only the default route.',
       prevention: 'An alias change changes every rule that uses it: review aliases like rules (diff config.xml, Diagnostics > Backup & Restore > Config History) and test the published services after the change.',
     },
     solution: [{ host: 'fw01', user: 'root', commands: ["sed -i 's|<address>172.16.5.10</address>|<address>172.16.50.10</address>|' /conf/config.xml", '/etc/rc.filter_configure'], note: 'In the webConfigurator: Firewall > Aliases, edit DMZ_WEB, 172.16.50.10, Save, Apply Changes.' }],

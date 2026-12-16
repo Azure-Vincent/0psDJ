@@ -339,7 +339,7 @@ Everything must still work after every machine restarts. Each step below tells y
         'Set `NTP=rtr01.corp.lab` in the [Time] section, then `systemctl restart systemd-timesyncd`.',
         '`timedatectl timesync-status`: Server 10.0.10.1 (rtr01.corp.lab), Leap normal; `timedatectl`: synchronized yes.',
       ],
-      hints: ['rtr01 serves the server network (chronyc clients on rtr01 lists who asks).', 'A drift of minutes is stepped at the first synchronization.'],
+      hints: ['rtr01 serves the server network (chronyc clients on rtr01 lists the clients it answers).', 'A drift of minutes is stepped at the first synchronization.'],
       checks: [timeOk],
       solution: [{ host: 'app01', user: 'root', commands: [printfTo(LAB5_TIMESYNCD, '/etc/systemd/timesyncd.conf'), 'systemctl restart systemd-timesyncd'] }],
       learn: [{ label: 'NTP: clients', link: 'lesson/ntp/config' }],

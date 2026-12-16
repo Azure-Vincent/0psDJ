@@ -29,7 +29,7 @@ function LearnLinks({ routes, lessonId }: { routes: LearnRoute[]; lessonId?: str
   );
 }
 
-function QuestionView({ q, index, lessonId }: { q: Question; index: number; lessonId?: string }) {
+export function QuestionView({ q, index, lessonId, label = 'Question', here }: { q: Question; index: number; lessonId?: string; label?: string; here?: LearnRoute }) {
   const { progress, update } = useProgress();
   const initial = useMemo(() => {
     // Order questions track positions in q.items, not the text: items may repeat ("ACK (client)").
@@ -60,7 +60,7 @@ function QuestionView({ q, index, lessonId }: { q: Question; index: number; less
   return (
     <div className="card" style={{ marginBottom: 12 }}>
       <div className="spread">
-        <strong>Question {index + 1}</strong>
+        <strong>{label} {index + 1}</strong>
         <span className="row">
           <span className="badge">{q.level}</span>
           <span className="badge">{{ single: 'single choice', multi: 'select all that apply', order: 'put in order', text: 'type the answer', 'nft-rule': 'write a firewall rule', 'sshd-config': 'write a configuration' }[q.kind]}</span>
@@ -69,7 +69,11 @@ function QuestionView({ q, index, lessonId }: { q: Question; index: number; less
       </div>
       <Markdown text={q.prompt} />
       {q.exhibit && <pre>{q.exhibit}</pre>}
-      {q.learn && q.learn.length > 0 && <LearnLinks routes={q.learn} lessonId={lessonId} />}
+      {(() => {
+        // Leave out a link to the page the question is already on.
+        const routes = (q.learn ?? []).filter((r) => r !== here);
+        return routes.length > 0 && <LearnLinks routes={routes} lessonId={lessonId} />;
+      })()}
 
       {q.kind === 'single' && q.options.map((o, i) => (
         <label key={i} className="row" style={{ alignItems: 'flex-start', margin: '4px 0' }}>

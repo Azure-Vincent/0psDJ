@@ -4,7 +4,7 @@ import { getLesson } from '../content/lessons';
 import { ROADMAP_STEPS, type RoadmapStep } from '../content/roadmap';
 import { findLab } from '../engine/labs';
 import type { Progress } from '../learning/progress';
-import { SECTIONS } from './sections';
+import { COMPLETION_SECTIONS as SECTIONS } from './sections';
 
 export type StepStatus = 'done' | 'started' | 'todo';
 

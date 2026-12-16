@@ -103,7 +103,7 @@ export const KRB_COMMAND_REFS: CommandRef[] = [
     args: [
       { arg: 'tracking', meaning: 'The system clock: reference (upstream), stratum, offset from NTP time, leap status' },
       { arg: 'sources [-v]', meaning: 'Each configured server: state (* selected, + combined, - not combined, ? unreachable, x falseticker), stratum, reach register, last sample' },
-      { arg: 'clients', meaning: 'Hosts this server has answered (NTP) or dropped (Drop) and when (root only)' },
+      { arg: 'clients', meaning: 'Hosts this server has answered (NTP), requests it dropped by rate limiting (Drop), and when (root only). Hosts refused by allow/deny never appear.' },
       { arg: 'makestep', meaning: 'Step the clock now to the selected source instead of slewing (root only)' },
     ],
     example: { command: 'chronyc sources', output: 'MS Name/IP address         Stratum Poll Reach LastRx Last sample               \n===============================================================================\n^* 203.0.113.80                  1   6   377    35   +312ns[ +312ns] +/-  234us' },

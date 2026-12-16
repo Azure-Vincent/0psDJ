@@ -563,8 +563,8 @@ export const CAUSES: Record<string, Cause> = Object.fromEntries(
     },
     {
       id: 'ntp-allow-missing', title: 'chrony does not serve the client\'s network (no allow line)', category: 'Authorization', concept: 'ntp.sync',
-      signature: 'Clients of one network time out while other networks are synchronized by the same server. The requests reach chronyd (tcpdump on the server, the firewall accepts them), but chronyd drops them silently: chronyc clients lists the client with a growing Drop count, and chrony.conf has no allow line covering it.',
-      check: 'chronyc clients (root) and the allow/deny lines in /etc/chrony/chrony.conf on the server; tcpdump -n udp port 123.',
+      signature: 'Clients of one network time out while other networks are synchronized by the same server. The requests reach chronyd (tcpdump on the server, the firewall accepts them), but chronyd ignores them silently: chronyc clients does not list the client, chronyc accheck on its address prints "209 Access denied", and chrony.conf has no allow line covering it.',
+      check: 'chronyc accheck ADDRESS and chronyc clients (root) and the allow/deny lines in /etc/chrony/chrony.conf on the server; tcpdump -n udp port 123.',
     },
     {
       id: 'ntp-upstream-unreachable', title: 'The time server itself is not synchronized (no usable upstream)', category: 'Network path', concept: 'ntp.sync',

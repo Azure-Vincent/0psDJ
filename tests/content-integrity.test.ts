@@ -7,6 +7,7 @@ import { CASE_STUDIES } from '../src/content/cases';
 import { COMMAND_REFS } from '../src/content/commands';
 import { CURRICULUM, LABS } from '../src/content/curriculum';
 import { ASSESSMENTS, LESSONS, getLesson } from '../src/content/lessons';
+import { SKILLS } from '../src/content/skills';
 import { practiceBlocks, stripPractice } from '../src/content/practice';
 import { readFileSync, readdirSync } from 'node:fs';
 import { FILE_REFS, PROCEDURES, REF_ENTRIES, getRef } from '../src/content/reference';
@@ -17,7 +18,7 @@ import { COMMANDS } from '../src/engine/shell/shell';
 import { resolveCommand } from '../src/engine/win/ps/runtime';
 
 const SHELL_BUILTINS = new Set(['sudo', 'exit', 'logout', 'clear', 'true', 'false', 'help', 'which', 'type', 'for', 'echo', 'set', '.']);
-const SECTIONS = new Set(['what', 'internals', 'visualize', 'deploy', 'config', 'operate', 'troubleshoot', 'assess']);
+const SECTIONS = new Set(['what', 'internals', 'skills', 'visualize', 'deploy', 'config', 'operate', 'troubleshoot', 'assess']);
 
 /** Is an in-app route valid? */
 function routeOk(link: string): string | null {
@@ -29,6 +30,7 @@ function routeOk(link: string): string | null {
       if (!L) return `unknown lesson ${a}`;
       if (b && !SECTIONS.has(b)) return `unknown section ${b}`;
       if (b === 'operate' && !L.guide) return `lesson ${a} has no guide`;
+      if (b === 'skills' && !SKILLS[a]?.length) return `lesson ${a} has no skills`;
       return null;
     }
     case 'troubleshoot': return !a || ALL_SCENARIOS.some((s) => s.id === a) ? null : `unknown ticket ${a}`;

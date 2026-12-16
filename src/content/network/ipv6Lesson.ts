@@ -31,7 +31,7 @@ Here are the two side by side. The rest of the lesson goes through the bold term
 | Header checksum / fragmentation by routers | yes | no |
 
 :::practice
-Q: You find the addresses fe80::5054:ff:fe12:3456 and 2001:db8:30::5054:ff:fe12:3456 on one interface of a host. Is that a misconfiguration?
+Q: You find the addresses fe80::5054:ff:fe12:3456 and 2001:db8:30:0:5054:ff:fe12:3456 on one interface of a host. Is that a misconfiguration?
 A: **No.** Every IPv6 interface has a **link-local** address, and it usually has one or more global addresses as well.
 Q: A firewall admin blocks all ICMP for IPv6 "for security". What breaks?
 A: Almost everything, because **Neighbor Discovery** (finding MAC addresses), router discovery and path MTU discovery all use ICMPv6.
@@ -83,7 +83,7 @@ A: A link-local address is only valid on its own link. The same fe80:: address c
 ### Interface identifier and SLAAC
 A /64 prefix leaves 64 bits to identify the host. Those bits are called the **interface identifier**. So where do they come from?
 
-With the **EUI-64** method, they're built from the network card's MAC address. Let's work it through for dev01: 52:54:00:e7:00:1e → split it in half, insert **ff:fe** in the middle, then flip the "universal/local" bit (the 7th bit of the first byte). The result is **5054:00ff:fee7:001e**. That's where dev01's link-local address fe80::5054:ff:fee7:1e comes from, and its global address 2001:db8:30::5054:ff:fee7:1e too. (Desktops normally add random *privacy addresses* for outgoing connections, and servers often use static addresses.)
+With the **EUI-64** method, they're built from the network card's MAC address. Let's work it through for dev01: 52:54:00:e7:00:1e → split it in half, insert **ff:fe** in the middle, then flip the "universal/local" bit (the 7th bit of the first byte). The result is **5054:00ff:fee7:001e**. That's where dev01's link-local address fe80::5054:ff:fee7:1e comes from, and its global address 2001:db8:30:0:5054:ff:fee7:1e too. (The single zero group after 30 stays written as 0: \`::\` may only replace two or more zero groups.) (Desktops normally add random *privacy addresses* for outgoing connections, and servers often use static addresses.)
 
 **SLAAC** (stateless address autoconfiguration, RFC 4862) lets a host configure its own address without any server. All it needs is the information the router announces. Here's the sequence:
 1. The interface comes up, and the host gives itself a link-local address (fe80:: + identifier).

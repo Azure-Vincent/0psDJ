@@ -80,9 +80,10 @@ export const NTP_GUIDE: ServiceGuide = {
       tasks: [
         { task: 'Is this server synchronized?', command: 'chronyc tracking', explain: 'Reference ID, Stratum, System time offset, "Leap status : Normal". "Not synchronised" means every client of this server will be told so.', sim: true },
         { task: 'Its upstreams', command: 'chronyc sources', explain: '"^*" selected; Reach 377 = all of the last 8 polls answered; "^?" with Reach 0 = never answered.', sim: true },
-        { task: 'Who does it serve (and drop)?', command: 'chronyc clients', explain: 'NTP = answered requests, Drop = requests refused by allow/deny. A network with only drops is missing an allow line.', sim: true },
+        { task: 'Who does it serve?', command: 'chronyc clients', explain: 'NTP = answered requests, Drop = requests dropped by rate limiting. Hosts refused by allow/deny never appear here.', sim: true },
+        { task: 'Does chrony allow this client?', command: 'chronyc accheck 10.0.30.25', explain: '"208 Access allowed" or "209 Access denied": tests the address against the allow/deny lines.', sim: true },
         { task: 'Is it listening, and does the firewall allow it?', command: 'ss -ulnp\nnft list ruleset', explain: 'chronyd on UDP 123 (only when an allow line exists) and an input rule accepting udp dport 123 from the client networks.', sim: true },
-        { task: 'Watch the requests', command: 'tcpdump -n -i eth0 udp port 123', explain: '"NTPv4, Client" without a "Server" reply: dropped (firewall: chronyd never sees it; allow list: chronyc clients counts a drop).', sim: true },
+        { task: 'Watch the requests', command: 'tcpdump -n -i eth0 udp port 123', explain: '"NTPv4, Client" without a "Server" reply: dropped (firewall: chronyd never sees it; allow list: chronyd ignores it, and chronyc accheck says "Access denied").', sim: true },
         { task: 'Daemon log', command: 'journalctl -u chrony', explain: 'Start errors ("Fatal error : Invalid directive"), source selection, steps.', sim: true },
         { task: 'Step the clock now', command: 'chronyc makestep', explain: 'After fixing a large error that chronyd would otherwise slew for hours.', risk: 'Time jumps for every running program.', sim: true },
       ],
@@ -117,7 +118,7 @@ export const NTP_GUIDE: ServiceGuide = {
   workflow: [
     { question: 'Is the client synchronized at all?', why: 'Start with the machine that has the wrong time: is it trying to synchronize at all, and does it think it succeeded?', command: 'timedatectl', healthy: 'System clock synchronized: yes\n              NTP service: active', broken: '"synchronized: no" with "NTP service: inactive" → NTP is turned off (timedatectl set-ntp true). With "active" → the client gets no usable answer: step 2.', next: 'Ask the client what it heard.', sim: true },
     { question: 'Did it get a reply, and what did the reply say?', why: 'A reply that arrives but says "not synchronized" is a different problem from no reply at all.', command: 'timedatectl timesync-status\njournalctl -u systemd-timesyncd', healthy: '         Leap: normal\n      Stratum: 2\n Packet count: 3', broken: '"Timed out waiting for reply" → no answer (step 3). Replies with "Leap: not synchronized" / "Stratum: 16" → the server has no good time itself (step 4).', next: 'Follow the request to the server.', sim: true },
-    { question: 'Does the request reach the server, and does it answer?', why: 'If no reply comes back, the request is lost on the way, dropped by the server\'s firewall, or refused by chrony\'s allow list.', command: 'tcpdump -n -i eth0 udp port 123\nnft list ruleset\nchronyc clients', healthy: 'IP 10.0.10.25.35375 > 10.0.10.1.123: NTPv4, Client, length 48\nIP 10.0.10.1.123 > 10.0.10.25.35375: NTPv4, Server, length 48', broken: 'Requests without replies and chronyc clients does not count them → the firewall drops them before chronyd. chronyc clients shows them under Drop → chronyd\'s allow list. Nothing arrives → routing/path. ICMP port unreachable → chronyd not running.', next: 'Fix the server side, then restart the client (or wait for its next poll).', sim: true },
+    { question: 'Does the request reach the server, and does it answer?', why: 'If no reply comes back, the request is lost on the way, dropped by the server\'s firewall, or refused by chrony\'s allow list.', command: 'tcpdump -n -i eth0 udp port 123\nnft list ruleset\nchronyc accheck 10.0.10.25', healthy: 'IP 10.0.10.25.35375 > 10.0.10.1.123: NTPv4, Client, length 48\nIP 10.0.10.1.123 > 10.0.10.25.35375: NTPv4, Server, length 48', broken: 'Requests arrive without replies. chronyc accheck says "Access allowed" → the firewall drops them before chronyd; "Access denied" → chronyd ignores them (no allow line covers the client). Nothing arrives → routing/path. ICMP port unreachable → chronyd not running.', next: 'Fix the server side, then restart the client (or wait for its next poll).', sim: true },
     { question: 'Is the server itself synchronized?', why: 'A server can only hand out good time if it has good time itself. If its own upstream is unreachable, all its clients go wrong with it.', command: 'chronyc tracking\nchronyc sources', healthy: 'Leap status     : Normal\n^* 203.0.113.80                  1   6   377', broken: '"Not synchronised" and "^?" with Reach 0 → its upstream is unreachable or wrong (address, DNS, outbound firewall). Do not paper over it with "local stratum".', next: 'Fix the upstream; clients recover at their next poll.', sim: true },
   ],
   failures: [
@@ -130,7 +131,7 @@ export const NTP_GUIDE: ServiceGuide = {
     { check: 'Client synchronized', command: 'timedatectl', expect: 'System clock synchronized: yes / NTP service: active' },
     { check: 'Client uses the internal server', command: 'timedatectl timesync-status', expect: 'Server: 10.0.10.1 (rtr01.corp.lab), Leap: normal, Stratum: 2' },
     { check: 'Server synchronized to its upstream', command: 'chronyc tracking', expect: 'Reference ID : CB007150 (203.0.113.80), Leap status : Normal' },
-    { check: 'Server serves every client network', command: 'chronyc clients', expect: 'Clients from 10.0.10.x, 10.0.20.x and 10.0.30.x with NTP > 0 and Drop 0' },
+    { check: 'Server serves every client network', command: 'chronyc clients', expect: 'Clients from 10.0.10.x, 10.0.20.x and 10.0.30.x with NTP > 0' },
     { check: 'Survives a reboot', command: 'systemctl is-enabled chrony systemd-timesyncd', expect: 'enabled' },
   ],
   refIds: ['timedatectl', 'chronyc', 'file:chrony-conf', 'file:timesyncd-conf', 'journalctl', 'nft', 'ss', 'w32tm'],
@@ -214,13 +215,13 @@ A: A step can make time go **backwards**, and that can confuse transactions, log
 ### 4. Who may get time: chrony's allow list
 By default, chronyd serves **nobody**. Only once a configuration line \`allow SUBNET\` (or \`allow all\`) exists does it listen on UDP 123. Requests from addresses the allow lines don't cover are **dropped without a reply**. Why not send an error back? Because an error reply could be abused for reflection attacks.
 
-The catch is that, from the client, this looks exactly like a firewall drop. The difference shows only on the server: \`chronyc clients\` counts these requests in the Drop column, and that's how you tell the two apart.
+The catch is that, from the client, this looks exactly like a firewall drop. The difference shows only on the server. tcpdump sees the request in both cases, because it captures packets before the firewall does. Then ask chrony: \`chronyc accheck 10.0.30.25\` prints "209 Access denied" when the allow lines don't cover that address, and "208 Access allowed" when they do, which points back at the firewall. Don't look for refused clients in \`chronyc clients\`: chronyd ignores them before it logs anything, so they never appear there.
 
 :::practice
 Q: chrony.conf has \`allow 10.0.10.0/24\`. A client 10.0.20.15 asks for time. What does it get, and where can you see it?
-A: **Nothing**, because chronyd drops the request silently. \`chronyc clients\` on the server shows the request counted in the **Drop** column.
+A: **Nothing**, because chronyd drops the request silently. \`chronyc accheck 10.0.20.15\` on the server prints **209 Access denied**; the client doesn't appear in \`chronyc clients\` at all.
 Q: From the client, how do a firewall drop and a chrony allow-list drop look different?
-A: They look **identical** from the client (a timeout). Only the server can tell them apart: requests that reach chronyd appear in \`chronyc clients\`, and requests dropped by the firewall never do.
+A: They look **identical** from the client (a timeout). Only the server can tell them apart: \`chronyc accheck\` on the client's address says whether chrony would answer it. "Access allowed" while requests go unanswered means the firewall drops them.
 :::
 
 ### 5. When the server has no good time
@@ -241,7 +242,7 @@ Each failure looks a little different from the client's side. Here's what each o
 
 | What the client sees | Where to look |
 |---|---|
-| "Timed out waiting for reply" | server firewall (requests not seen by chronyd) or chrony allow list (chronyc clients: Drop) |
+| "Timed out waiting for reply" | server firewall (requests not seen by chronyd) or chrony allow list (chronyc accheck: 209 Access denied) |
 | Replies with Leap not synchronized / stratum 16 | the server's own upstream: chronyc tracking / sources |
 | ICMP port unreachable, nothing logged | chronyd not running: systemctl status chrony |
 | "synchronized: no" with "NTP service: inactive" | NTP turned off on the client: timedatectl set-ntp true |
@@ -361,7 +362,7 @@ Think of time as flowing down a chain: the reference clock, then the upstream se
 
 1. **The client.** \`timedatectl\` shows whether the clock is synchronized and whether the NTP service is active. \`timedatectl timesync-status\` shows which server it uses and the last result, and \`journalctl -u systemd-timesyncd\` shows its log.
 2. **The path.** Do the client's requests reach the server? Run \`tcpdump -n udp port 123\` on the server to find out. Then ask: does the server's firewall accept them (\`nft list ruleset\`)?
-3. **The server.** Is chronyd running (\`systemctl status chrony\`)? Does it agree to serve this client? (\`chronyc clients\` lists who asked, and an \`allow\` line must cover the client's network.) Is it synchronized itself (\`chronyc tracking\`, \`chronyc sources\`)?
+3. **The server.** Is chronyd running (\`systemctl status chrony\`)? Does it agree to serve this client? (\`chronyc accheck ADDRESS\` answers that, and an \`allow\` line must cover the client's network.) Is it synchronized itself (\`chronyc tracking\`, \`chronyc sources\`)?
 4. **Upstream.** Can the server reach its own time sources? Look at the Reach column in \`chronyc sources\`, and look for "Can't synchronise" in its log.
 
 How do you read the result? A **timeout** (no answer at all) points you to steps 2 and 3. **Replies that say "not synchronized"** mean the path works, but the server has no good time to give, and that points you to step 4.
@@ -370,7 +371,7 @@ How do you read the result? A **timeout** (no answer at all) points you to steps
 Q: \`timedatectl timesync-status\` on a client shows replies from rtr01 with "Leap: not synchronized". Which link of the chain do you check?
 A: The **upstream** of rtr01 (step 4). The path to rtr01 works, but rtr01 has no good time itself, so you check \`chronyc sources\` on rtr01.
 Q: A client gets no answer at all from its time server. tcpdump on the server shows the requests arriving. What are the two remaining candidates?
-A: Either the server's **firewall** is dropping them before they reach chronyd, or chronyd's **allow list** doesn't cover the client (you'd see that in \`chronyc clients\`).
+A: Either the server's **firewall** is dropping them before they reach chronyd, or chronyd's **allow list** doesn't cover the client (\`chronyc accheck\` on its address says "Access denied").
 :::
 
 `,
@@ -427,7 +428,7 @@ Now, what happens when something breaks? If the line to the main station is cut,
     {
       title: 'A time server chooses whom it serves',
       explain: 'chrony serves only the networks in its `allow` lines, and it silently ignores everyone else. From the client, that looks exactly like a firewall drop.',
-      example: 'Removing `allow 10.0.30.0/24` from rtr01 made only VLAN 30 drift. On rtr01, `chronyc clients` listed 10.0.30.25 with NTP 0 and a growing Drop count.',
+      example: 'Removing `allow 10.0.30.0/24` from rtr01 made only VLAN 30 drift. On rtr01, `chronyc clients` did not list 10.0.30.25 at all, and `chronyc accheck 10.0.30.25` printed "209 Access denied".',
     },
   ],
   walkthrough: {
@@ -437,7 +438,7 @@ Now, what happens when something breaks? If the line to the main station is cut,
       { label: 'What the server said', detail: '`timedatectl timesync-status` shows the last reply: Server 10.0.10.1 (rtr01.corp.lab), Leap normal, Stratum 2, a small Offset.' },
       { label: 'The server itself', detail: 'Move up to rtr01 and run `chronyc tracking`: Reference 203.0.113.80, Stratum 2, "Leap status : Normal".' },
       { label: 'Its upstream', detail: '`chronyc sources` shows "^* 203.0.113.80 … 377": the source is selected, and every recent poll was answered.' },
-      { label: 'Its clients', detail: '`chronyc clients` lists every internal network, with NTP requests answered and no drops.' },
+      { label: 'Its clients', detail: '`chronyc clients` lists hosts from every internal network, with NTP requests answered.' },
     ],
   },
   misconceptions: [
@@ -475,15 +476,15 @@ export const NTP_ASSESSMENT: Assessment = {
       level: 'intermediate',
       learn: ['lesson/ntp/internals'],
       prompt: 'Only the hosts of VLAN 30 log "Timed out waiting for reply from 10.0.10.1:123". On rtr01, tcpdump shows their requests arriving, and this output. What is the cause?',
-      exhibit: '# chronyc clients\nHostname                      NTP   Drop Int IntL Last     Cmd   Drop Int  Last\n===============================================================================\n10.0.10.25                     14      0   6   -    40       0      0   -     -\n10.0.30.25                      0     12   6   -    35       0      0   -     -',
+      exhibit: '# chronyc clients\nHostname                      NTP   Drop Int IntL Last     Cmd   Drop Int  Last\n===============================================================================\n10.0.10.25                     14      0   6   -    40       0      0   -     -\n10.0.20.10                     11      0   6   -    52       0      0   -     -\n# chronyc accheck 10.0.30.25\n209 Access denied',
       options: [
         { text: 'chrony.conf on rtr01 has no allow line covering 10.0.30.0/24', correct: true },
-        { text: 'rtr01\'s firewall drops UDP 123 from VLAN 30', misconception: 'Then chronyd would never see the requests; it counts them as drops, so they passed the firewall.' },
+        { text: 'rtr01\'s firewall drops UDP 123 from VLAN 30', misconception: 'A firewall drop also keeps VLAN 30 out of chronyc clients, but accheck would then say "Access allowed". "Access denied" is chrony\'s own allow list refusing the address.' },
         { text: 'rtr01 is not synchronized to its upstream', misconception: 'Then it would still answer (with "not synchronized"), and the office clients would be affected too.' },
         { text: 'dev01 has the wrong server in timesyncd.conf', misconception: 'The requests reach rtr01, which is the right server.' },
       ],
       concepts: ['ntp.sync'],
-      explanation: 'Drop counts in chronyc clients mean chronyd received and refused the requests: its allow/deny rules do not permit that address.',
+      explanation: 'chronyd ignores requests its allow/deny lines refuse, before logging them, so VLAN 30 is missing from chronyc clients. accheck confirms it: "209 Access denied" means no allow line covers 10.0.30.25.',
     },
     {
       id: 'ntp-q-leap',

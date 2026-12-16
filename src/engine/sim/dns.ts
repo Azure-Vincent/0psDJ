@@ -258,14 +258,17 @@ export function resolve(world: World, host: Host, name: string, opts: { useHosts
   const qtypes: QType[] = [...(want4 ? ['A' as const] : []), ...(want6 ? ['AAAA' as const] : [])];
   let sawTempFail = false;
   let sawNodata = false;
-  for (const qname of candidates) {
+  let sawServfail = false;
+  candidate: for (const qname of candidates) {
     const found: DnsExchange[] = [];
     for (const qtype of qtypes) {
       let resolved: DnsExchange | null = null;
+      const tried: DnsExchange[] = [];
       outer: for (let attempt = 0; attempt < rc.attempts; attempt++) {
         for (const ns of rc.nameservers) {
           const ex = dnsQuery(world, host, ns, qname, rc.timeout, qtype);
           exchanges.push(ex);
+          tried.push(ex);
           if (['answer', 'nxdomain', 'nodata'].includes(ex.outcome)) {
             resolved = ex;
             break outer;
@@ -273,12 +276,19 @@ export function resolve(world: World, host: Host, name: string, opts: { useHosts
         }
       }
       if (!resolved) {
+        // glibc (res_search): if the servers answered SERVFAIL, it notes it and tries the next
+        // search candidate; if any server gave no usable answer at all (timeout, unreachable,
+        // refused), it stops at once. Either way the result is EAI_AGAIN unless a later name answers.
+        if (tried.length && tried.every((e) => e.outcome === 'servfail')) {
+          sawServfail = true;
+          continue candidate;
+        }
         sawTempFail = true;
         break;
       }
       found.push(resolved);
     }
-    if (sawTempFail) break; // glibc stops on timeouts / server failures: EAI_AGAIN
+    if (sawTempFail) break;
     const answers = found.filter((e) => e.outcome === 'answer');
     if (answers.length) {
       const all = answers.flatMap((e) => e.answer!.answers);
@@ -290,5 +300,6 @@ export function resolve(world: World, host: Host, name: string, opts: { useHosts
   }
   if (sawTempFail) return { ok: false, error: 'EAI_AGAIN', exchanges, message: 'Temporary failure in name resolution' };
   if (sawNodata && fam) return { ok: false, error: 'EAI_NODATA', exchanges, message: 'No address associated with hostname' };
+  if (sawServfail) return { ok: false, error: 'EAI_AGAIN', exchanges, message: 'Temporary failure in name resolution' };
   return { ok: false, error: 'NXDOMAIN', exchanges, message: 'Name or service not known' };
 }

@@ -19,8 +19,8 @@ function inline(text: string, keyBase: string): ReactNode[] {
       const m2 = /^\[([^\]]+)\]\((#\/[^)]+)\)$/.exec(tok)!;
       out.push(<a key={`${keyBase}-${i++}`} href={m2[2]}>{inline(m2[1], `${keyBase}-l${i}`)}</a>);
     }
-    else if (tok.startsWith('**')) out.push(<strong key={`${keyBase}-${i++}`}>{tok.slice(2, -2)}</strong>);
-    else out.push(<em key={`${keyBase}-${i++}`}>{tok.slice(1, -1)}</em>);
+    else if (tok.startsWith('**')) out.push(<strong key={`${keyBase}-${i++}`}>{inline(tok.slice(2, -2), `${keyBase}-b${i}`)}</strong>);
+    else out.push(<em key={`${keyBase}-${i++}`}>{inline(tok.slice(1, -1), `${keyBase}-e${i}`)}</em>);
     last = m.index + tok.length;
   }
   if (last < text.length) out.push(text.slice(last));
