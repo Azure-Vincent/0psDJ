@@ -66,7 +66,7 @@ const BRIEFING = [
 ];
 
 const TERMINALS = [
-  { hostId: 'rtr01', user: 'root', label: 'rtr01 console (root)', banner: 'rtr01 console: the NTP server (chrony). Try: chronyc tracking, chronyc sources, chronyc clients, journalctl -u chrony, nft list ruleset.' },
+  { hostId: 'rtr01', user: 'root', label: 'rtr01 console (root)', banner: 'rtr01 console: the NTP server (chrony). Try: chronyc tracking, chronyc sources, chronyc clients, chronyc accheck ADDRESS, journalctl -u chrony, nft list ruleset.' },
   { hostId: 'ws01', user: 'alice', label: 'ws01 (alice)', banner: 'ws01, alice\'s workstation (sudo password ws01-alice). Try: timedatectl, timedatectl timesync-status, date, kinit.' },
   { hostId: 'dev01', user: 'erin', label: 'dev01 (erin)', banner: 'dev01 on VLAN 30 (sudo password dev01-erin). Try: timedatectl, timedatectl timesync-status.' },
 ];
@@ -91,7 +91,7 @@ export const NTP_SCENARIOS: Scenario[] = [
     rootCauses: ['ntp-server-firewall'],
     candidates: CANDIDATES,
     feedback: {
-      'ntp-allow-missing': 'chrony on rtr01 never sees the requests (tcpdump on rtr01 shows them arriving, chronyc clients does not count them): the kernel drops them first.',
+      'ntp-allow-missing': 'chrony on rtr01 allows the office network (chronyc accheck 10.0.10.25: "208 Access allowed"), and chrony.conf still has its allow line. The requests never reach chronyd: the kernel drops them first.',
       'ntp-upstream-unreachable': 'rtr01 itself is synchronized (chronyc tracking: stratum 2, Leap status Normal).',
       'ntp-server-down': 'chronyd is running on rtr01 and listening on UDP 123 (ss -ulnp).',
       'krb-clock-skew': 'Close: the skew is the symptom. But NTP is enabled on ws01; it cannot reach its server (timesyncd logs a timeout).',
@@ -139,14 +139,14 @@ export const NTP_SCENARIOS: Scenario[] = [
     },
     hints: [
       'On dev01: timedatectl, and journalctl -u systemd-timesyncd (sudo): "Timed out waiting for reply from 10.0.10.1:123". The office PCs get replies from the same server: what is different about VLAN 30?',
-      'On rtr01, follow one request: tcpdump -n -i eth3.30 udp port 123 shows it arriving; the firewall accepts it (it is the same rule as for the office). Does chrony answer? chronyc clients lists who it served and who it dropped.',
+      'On rtr01, follow one request: tcpdump -n -i eth3.30 udp port 123 shows it arriving; the firewall accepts it (it is the same rule as for the office). Does chrony answer? chronyc clients lists only the clients it served, and chronyc accheck 10.0.30.25 says whether its allow/deny lines permit that address.',
       'chronyd serves only the networks named in "allow" lines and silently drops the rest. Add "allow 10.0.30.0/24" back to /etc/chrony/chrony.conf and restart chrony.',
     ],
     explanation: {
       rootCause: 'The "tidy-up" of chrony.conf dropped "allow 10.0.30.0/24". chronyd answers only clients covered by an allow line, and drops everything else without a reply (it does not send an error, to avoid being used for reflection attacks).',
       manifestation: 'dev01 and dev02 time out on every poll and their clocks run free; the office and server networks, still allowed, are fine. From VLAN 30 it looks exactly like a firewall drop.',
-      evidence: 'journalctl -u systemd-timesyncd on dev01: "Timed out waiting for reply"; tcpdump on rtr01: requests from 10.0.30.25 arrive, no replies leave; chronyc clients on rtr01: 10.0.30.25 with NTP 0 and a growing Drop count; chrony.conf has no allow line for 10.0.30.0/24.',
-      prevention: 'Treat access lists in service configurations like firewall rules: review them per network, and test from every client network after a change (chronyc clients on the server shows who is served and who is dropped).',
+      evidence: 'journalctl -u systemd-timesyncd on dev01: "Timed out waiting for reply"; tcpdump on rtr01: requests from 10.0.30.25 arrive, no replies leave; chronyc clients on rtr01 lists the office and server clients but not 10.0.30.25; chronyc accheck 10.0.30.25: "209 Access denied"; chrony.conf has no allow line for 10.0.30.0/24.',
+      prevention: 'Treat access lists in service configurations like firewall rules: review them per network, and test from every client network after a change (chronyc accheck ADDRESS on the server answers for each network; chronyc clients shows who is actually being served).',
     },
     solution: [{ host: 'rtr01', commands: ['echo "allow 10.0.30.0/24" >> /etc/chrony/chrony.conf', 'systemctl restart chrony'] }],
     constraints: [chronyAllowScoped()],

@@ -213,14 +213,17 @@ export function chronyAllows(l: ChronyLoaded, ip: string): boolean {
   return ok;
 }
 
-/** Answer one NTP request (null: dropped by the allow/deny rules, as chronyd does silently). */
+/**
+ * Answer one NTP request. null: the allow/deny rules refuse the address. Like chronyd, the
+ * request is ignored before client logging, so it never shows up in `chronyc clients`.
+ */
 function chronyServe(world: World, srv: Host, clientIp: string): NtpReply | null {
   const rt = srv.services.chrony;
   const l = rt?.loaded as ChronyLoaded | undefined;
   if (!l) return null;
+  if (!chronyAllows(l, clientIp)) return null;
   const c = (l.clients[clientIp] ??= { ntp: 0, drop: 0, last: 0 });
   c.last = world.clock;
-  if (!chronyAllows(l, clientIp)) { c.drop++; return null; }
   c.ntp++;
   const local = !l.synced && l.localStratum !== undefined;
   if (!l.synced && !local) return { leap: 3, stratum: 16, refId: '00000000', refName: '(none)', serverTime: hostClock(world, srv), rootDelayMs: 0, rootDispersionMs: 0 };

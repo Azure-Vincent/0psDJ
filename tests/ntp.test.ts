@@ -34,14 +34,17 @@ describe('NTP chain: ext01 (stratum 1) → rtr01 chrony (stratum 2) → timesync
     expect(l.world.hosts.ws01.clockOffset).toBeLessThan(5);
   });
 
-  it('chronyd drops clients outside its allow list silently and counts them', () => {
+  it('chronyd ignores clients outside its allow list silently (accheck shows it, clients does not list them)', () => {
     const l = lab();
     const conf = readFile(l.world.hosts.rtr01, '/etc/chrony/chrony.conf')!.replace('allow 10.0.30.0/24\n', '');
     writeFile(l.world.hosts.rtr01, '/etc/chrony/chrony.conf', conf, l.world.clock);
     script(l.world, 'rtr01', ['systemctl restart chrony']);
     l.run('dev01', 'root', 'systemctl restart systemd-timesyncd');
     expect(l.run('dev01', 'root', 'journalctl -u systemd-timesyncd').output).toMatch(/Timed out waiting for reply from 10\.0\.10\.1:123 \(rtr01\.corp\.lab\)\.$/m);
-    expect(l.run('rtr01', 'root', 'chronyc clients').output).toMatch(/^10\.0\.30\.25 +0 +[1-9]/m);
+    expect(l.run('rtr01', 'root', 'chronyc clients').output).not.toMatch(/^10\.0\.30\.25 /m);
+    expect(l.run('rtr01', 'root', 'chronyc accheck 10.0.30.25').output).toBe('209 Access denied');
+    expect(l.run('rtr01', 'root', 'chronyc accheck 10.0.10.25').output).toBe('208 Access allowed');
+    expect(l.run('rtr01', 'alice', 'chronyc accheck 10.0.10.25').output).toBe('501 Not authorised');
   });
 
   it('an unsynchronized server answers with leap 3 / stratum 16 and clients reject it without logging', () => {

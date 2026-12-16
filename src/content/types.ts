@@ -44,7 +44,7 @@ export interface ConfigDirective {
 }
 
 export interface Section {
-  id: 'what' | 'internals' | 'visualize' | 'deploy' | 'config' | 'operate' | 'troubleshoot' | 'assess';
+  id: 'what' | 'internals' | 'skills' | 'visualize' | 'deploy' | 'config' | 'operate' | 'troubleshoot' | 'assess';
   title: string;
   /** Tab label when the title is long (the title becomes its tooltip). */
   short?: string;
@@ -285,6 +285,11 @@ export interface ShortAnswer extends QuestionBase {
   /** Accepted answers (case-insensitive, whitespace-normalised) or regular expressions. */
   accept: (string | RegExp)[];
   placeholder?: string;
+  /**
+   * Compare letter case exactly (whitespace is still collapsed). For answers where case changes
+   * the meaning, such as `pfctl -k` and `pfctl -K`. Off by default: most answers ignore case.
+   */
+  caseSensitive?: boolean;
 }
 
 /** The learner writes an nftables rule; it is evaluated against test packets by the engine. */
@@ -302,6 +307,25 @@ export interface SshdConfigQuestion extends QuestionBase {
 }
 
 export type Question = SingleChoice | MultiChoice | OrderQuestion | ShortAnswer | NftRuleQuestion | SshdConfigQuestion;
+
+/**
+ * A core skill of a lesson, taught and then drilled: why it matters, the method, one worked
+ * example followed step by step, and graded drills (the same question kinds as the assessment).
+ */
+export interface Skill {
+  /** Unique across all lessons, e.g. "ipnet-same-subnet". Drill ids start with it. */
+  id: string;
+  /** What the learner will be able to do, as an action: "Decide whether two hosts share a subnet". */
+  title: string;
+  /** Where this skill is needed, in one or two sentences. */
+  why: RichText;
+  /** The method, taught step by step. */
+  teach: RichText;
+  /** One problem solved in full, each step explained. */
+  example: { problem: RichText; steps: RichText[]; answer: RichText };
+  /** Graded practice: at least three, from easier to harder. */
+  drills: Question[];
+}
 
 export interface Assessment {
   id: string;

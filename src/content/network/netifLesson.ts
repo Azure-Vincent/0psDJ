@@ -317,7 +317,7 @@ Each check below depends on the one before it. An interface that doesn't exist c
 
 1. **Does the interface exist?** Run \`ip -br link\`. The name used in the configuration must appear in this list. After a VM migration or a driver change, eth0 may have become ens18, and then a configuration for "eth0" does nothing.
 2. **Is it switched on (administratively up)?** Look for \`UP\` in the flags. If it's missing, there are three possibilities: the interface has no \`auto\` line, \`ifup\` failed at boot (\`systemctl status networking\`), or someone ran \`ip link set … down\`.
-3. **Does it have a link (carrier)?** Look for \`LOWER_UP\`, or run \`cat /sys/class/net/X/carrier\` (1 = link). If you see NO-CARRIER instead, there's no link, and the cause is usually a cable problem, a disabled switch port, a VM NIC set to "disconnected" in the hypervisor, or the wrong virtual switch uplink.
+3. **Does it have a link (carrier)?** Look for \`LOWER_UP\`, or run \`cat /sys/class/net/X/carrier\` (1 = link). If you see NO-CARRIER instead, there's no link, and the cause is usually a cable problem, a disabled switch port, or, on a VM, a virtual NIC set to "disconnected" in the hypervisor. A VM's carrier comes from its virtual port, not from the physical network: a dead uplink on the host leaves the VM's link up while its traffic goes nowhere.
 4. **Does it have its address and routes?** Check with \`ip -br addr\` and \`ip route\`.
 5. **Can it reach its neighbour?** Ping the gateway, then look at \`ip neigh\`. If you see **FAILED** while both sides have carrier, the layer-2 path between them is broken: wrong VLAN, port not in the bridge, or the wrong port group on the virtual switch.
 6. **Check the switch or bridge side too:** \`bridge link\` (is the port a member?), \`bridge vlan show\` (is it in the right VLAN?), \`bridge fdb show\` (has the switch learned the server's MAC address on that port?). These tell you whether the other end of the link is set up to carry your traffic.
@@ -325,8 +325,8 @@ Each check below depends on the one before it. An interface that doesn't exist c
 :::practice
 Q: \`ip -br link\` shows eth0 UP with LOWER_UP and \`ip -br addr\` shows the right address, but the gateway is FAILED in \`ip neigh\`, and the router's side also has carrier. Which layer is left?
 A: The **layer-2 path** between them: wrong VLAN, a port missing from the bridge, or the wrong port group. Check the switch side with \`bridge link\`, \`bridge vlan show\` and \`bridge fdb show\`.
-Q: An interface on a VM shows NO-CARRIER. Name two places outside the VM to check.
-A: The VM's virtual NIC setting in the hypervisor (**"Connected"** unticked) and the **virtual switch uplink** (or the physical switch port behind it).
+Q: An interface on a VM shows NO-CARRIER. Where outside the VM do you look, and why not at the host's physical switch port?
+A: At the VM's virtual NIC in the hypervisor: **"Connected"** unticked (or "Connect at power on" off), or the NIC not attached to any network. A broken physical uplink doesn't remove the VM's carrier, because the virtual switch port it plugs into stays up; the VM then shows LOWER_UP but its traffic goes nowhere.
 :::
 
 `,

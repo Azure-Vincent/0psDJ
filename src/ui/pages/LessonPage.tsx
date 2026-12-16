@@ -3,6 +3,8 @@ import { ASSESSMENTS, getLesson } from '../../content/lessons';
 import { CURRICULUM } from '../../content/curriculum';
 import type { Lesson } from '../../content/types';
 import { SECTIONS } from '../sections';
+import { SKILLS } from '../../content/skills';
+import { SkillsView } from '../components/SkillsView';
 import { DHCP_RUNS, FIREWALL_RUNS, IP_RUNS, IPV6_RUNS, KRB_RUNS, MTU_RUNS, NAT_RUNS, TLS_RUNS, TRANSPORT_RUNS, VLAN_RUNS } from '../../engine/lab/visualRuns';
 import { OUTCOME_LABELS, SSH_DEPENDENCIES, freshLab, runWithFault } from '../../engine/lab/dependencies';
 import { ALL_SCENARIOS } from '../../engine/scenarios';
@@ -527,7 +529,8 @@ function Visualize({ L, sim }: { L: Lesson; sim?: ReactNode }) {
 export function LessonPage({ lessonId, section }: { lessonId: string; section: string }) {
   const { update } = useProgress();
   const L = getLesson(lessonId);
-  const sections = SECTIONS.filter((s) => s.id !== 'operate' || L?.guide);
+  const skills = L ? SKILLS[L.id] : undefined;
+  const sections = SECTIONS.filter((s) => (s.id !== 'operate' || L?.guide) && (s.id !== 'skills' || skills?.length));
   const sec = sections.find((s) => s.id === section) ? section : 'what';
   useEffect(() => {
     if (!L) return;
@@ -584,6 +587,7 @@ export function LessonPage({ lessonId, section }: { lessonId: string; section: s
           <p className="small muted">External links need internet access.</p>
         </>
       )}
+      {sec === 'skills' && skills && <SkillsView skills={skills} lessonId={L.id} />}
       {sec === 'visualize' && <Visualize L={L} sim={w.visualize} />}
       {sec === 'deploy' && <Deploy L={L} specs={w.sandbox} build={w.sandboxWorld} />}
       {sec === 'config' && <Config L={L} tool={w.configTool} />}

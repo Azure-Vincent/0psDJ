@@ -549,3 +549,15 @@ span.meter { display: block; }
 @media (max-width: 560px) { .road-steps li { grid-template-columns: 24px minmax(0, 1fr); } .road-steps li > button { grid-column: 2; justify-self: start; } }
 .primer-analogy > summary { cursor: pointer; font-weight: 600; color: var(--h3); }
 .primer-analogy[open] > summary { margin-bottom: 6px; }
+
+/* Skills & drills */
+.skill { margin-bottom: var(--s-5); scroll-margin-top: var(--s-3); }
+.skill-title { display: flex; align-items: center; gap: var(--s-2); margin: 0; font-size: var(--fs-lg); color: var(--h3); }
+.skill-why { color: var(--muted); margin-top: 6px; }
+.skill-example { background: var(--panel-2); border-radius: var(--r-md); padding: var(--s-3) var(--s-4); }
+.skill-steps { margin: var(--s-2) 0; padding-left: 22px; }
+.skill-steps li { margin: 4px 0; }
+.skill-steps li .md p { margin: 0; }
+.skill-answer { border-top: 1px solid var(--border); padding-top: var(--s-2); margin-top: var(--s-2); }
+.skill-index ol { margin: 0 0 var(--s-4); padding-left: 22px; }
+.skill-index li { margin: 2px 0; }

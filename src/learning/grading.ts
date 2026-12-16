@@ -51,9 +51,13 @@ export function gradeQuestion(q: Question, answer: unknown): GradeResult {
       return { correct, feedback };
     }
     case 'text': {
+      const raw = String(answer ?? '').trim().replace(/\s+/g, ' ');
       const a = norm(String(answer ?? ''));
-      const ok = q.accept.some((acc) => (acc instanceof RegExp ? acc.test(a) || acc.test(String(answer ?? '').trim()) : norm(acc) === a));
-      return { correct: ok, feedback: [{ ok, text: ok ? 'Correct.' : 'Not accepted. Check the command name and options.' }] };
+      const ok = q.caseSensitive
+        ? q.accept.some((acc) => (acc instanceof RegExp ? acc.test(raw) : acc.trim().replace(/\s+/g, ' ') === raw))
+        : q.accept.some((acc) => (acc instanceof RegExp ? acc.test(a) || acc.test(String(answer ?? '').trim()) : norm(acc) === a));
+      // Numbers and addresses as well as commands are typed here, so the hint covers both.
+      return { correct: ok, feedback: [{ ok, text: ok ? 'Correct.' : 'Not accepted. Check your working and the format asked for (for a command: its name and options).' }] };
     }
     case 'nft-rule': {
       // One rule per line; each may be typed with or without the "nft add rule inet filter input" prefix.

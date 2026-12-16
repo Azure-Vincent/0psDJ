@@ -2,7 +2,7 @@
 // over its Unix socket (root) or UDP 127.0.0.1:323; reporting commands work for
 // everyone, clients and makestep need root.
 
-import { chronySync, type ChronyLoaded, type ChronySource } from '../sim/ntp';
+import { chronyAllows, chronySync, type ChronyLoaded, type ChronySource } from '../sim/ntp';
 import { type CommandDef, err, ok } from './types';
 
 /** chronyc's compact offsets: +312ns, -1520us, +12ms, +600s. */
@@ -41,8 +41,8 @@ const SOURCES_LEGEND = `  .-- Source mode  '^' = server, '=' = peer, '#' = local
 
 export const chronyc: CommandDef = {
   name: 'chronyc',
-  summary: 'chrony control: tracking, sources, activity, clients, makestep',
-  usage: 'chronyc tracking | sources [-v] | activity | clients | makestep',
+  summary: 'chrony control: tracking, sources, activity, clients, accheck, makestep',
+  usage: 'chronyc tracking | sources [-v] | activity | clients | accheck ADDRESS | makestep',
   run(args, ctx) {
     const rt = ctx.host.services.chrony;
     if (!rt) return err('-bash: chronyc: command not found', 127);
@@ -99,6 +99,12 @@ export const chronyc: CommandDef = {
         if (!root) return err('501 Not authorised', 1);
         const rows = Object.entries(l.clients).map(([ip, c]) => `${ip.padEnd(25)} ${String(c.ntp).padStart(7)} ${String(c.drop).padStart(6)}   6   -  ${ago(now - c.last).padStart(4)}       0      0   -     -`);
         return ok(['Hostname                      NTP   Drop Int IntL Last     Cmd   Drop Int  Last', '='.repeat(79), ...rows].join('\n'));
+      }
+      case 'accheck': {
+        if (!root) return err('501 Not authorised', 1);
+        const ip = args[args.indexOf('accheck') + 1];
+        if (!ip || !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return err('Could not read address', 1);
+        return ok(chronyAllows(l, ip) ? '208 Access allowed' : '209 Access denied');
       }
       case 'makestep': {
         if (!root) return err('501 Not authorised', 1);
