@@ -260,7 +260,7 @@ export const VLAN_RUNS: VisualRun[] = [
 export const IPV6_RUNS: VisualRun[] = [
   {
     id: 'slaac', label: 'SLAAC: router solicitation and advertisement', host: 'dev01', user: 'root', command: 'systemctl restart networking',
-    description: 'dev01 brings eth0 up with only a link-local address (fe80:: + EUI-64 from its MAC) and sends a Router Solicitation to ff02::2. radvd on rtr01 answers with a Router Advertisement for 2001:db8:30::/64 from its link-local address; dev01 builds 2001:db8:30::5054:ff:fee7:1e and a default route via fe80::5054:ff:fea1:4.',
+    description: 'dev01 brings eth0 up with only a link-local address (fe80:: + EUI-64 from its MAC) and sends a Router Solicitation to ff02::2. radvd on rtr01 answers with a Router Advertisement for 2001:db8:30::/64 from its link-local address; dev01 builds 2001:db8:30:0:5054:ff:fee7:1e and a default route via fe80::5054:ff:fea1:4.',
   },
   {
     id: 'ndp-ping', label: 'Neighbor Discovery and ping -6', host: 'dev01', user: 'erin', command: 'ping -6 -c 1 srv01.corp.lab',
